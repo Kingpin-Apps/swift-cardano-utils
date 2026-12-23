@@ -1,3 +1,9 @@
+## 0.5.13 (2026-12-23)
+
+### Fix
+
+- read native, Plutus V3 and double-wrapped reference scripts
+
 ## 0.5.12 (2026-11-07)
 
 ## 0.5.11 (2026-11-06)
