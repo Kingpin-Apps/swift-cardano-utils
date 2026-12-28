@@ -314,7 +314,7 @@ extension PoolStateParams {
             if strict {
                 // Download the off-chain document and verify its hash; any failure
                 // (unreachable URL or hash mismatch) is fatal.
-                poolMetadata = try await PoolMetadata.fetch(
+                poolMetadata = try await PoolMetadataDownload.fetch(
                     url: metaUrl,
                     poolMetadataHash: metaHash,
                     session: session
@@ -324,7 +324,7 @@ extension PoolStateParams {
                 // …) without verifying it, but never fail — and always keep the
                 // on-chain url + hash even when the document is unreachable or no
                 // longer matches.
-                let fetched = try? await PoolMetadata.fetch(
+                let fetched = try? await PoolMetadataDownload.fetch(
                     url: metaUrl,
                     poolMetadataHash: nil,
                     session: session
