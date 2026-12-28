@@ -1,3 +1,11 @@
+## 0.5.14 (2026-12-28)
+
+### Fix
+
+- keep the bytes of an inline datum from cardano-cli
+- limit the total time of a pool metadata download
+- unwrap reference scripts with unusual encodings from cardano-cli
+
 ## 0.5.13 (2026-12-23)
 
 ### Fix
