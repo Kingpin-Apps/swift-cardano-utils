@@ -404,6 +404,19 @@ struct CardanoCLITests {
         #expect(try datum.toCBORHex() == bignum)
     }
 
+    @Test("An inline datum keeps its bytes and is hashed over them", arguments: [
+        "1801", "9f1800ff", "c24101", "d87980", "9901001801" + String(repeating: "00", count: 255),
+    ])
+    func testUTxOsDatumBytes(_ raw: String) throws {
+        let response = """
+        {"39a7a284c2a0948189dc45dec670211cd4d72f7b66c5726c08d9b3df11e44d58#0":{"address":"addr_test1qp4kux2v7xcg9urqssdffff5p0axz9e3hcc43zz7pcuyle0e20hkwsu2ndpd9dh9anm4jn76ljdz0evj22stzrw9egxqmza5y3","value":{"lovelace":1},"inlineDatumRaw":"\(raw)"}}
+        """
+        let option = try #require(try CardanoCLI.parseUTxOs(Data(response.utf8)).first?.output.datumOption)
+        let bytes = try #require(Data(hexString: raw))
+        #expect(option.datumCBOR == bytes)
+        #expect(try option.inlineDatumHash() == RawPlutusData.fromCBOR(data: bytes).hash())
+    }
+
     @Test("An inline datum given only as JSON throws rather than being read lossily")
     func testUTxOsDatumJSONOnly() {
         let response = """

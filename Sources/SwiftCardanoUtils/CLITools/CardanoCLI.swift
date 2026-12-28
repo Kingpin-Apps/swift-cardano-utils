@@ -512,7 +512,7 @@ public struct CardanoCLI: BinaryInterfaceable {
             guard let data = Data(hexString: raw) else {
                 throw SwiftCardanoUtilsError.valueError("UTxO \(txHash) inlineDatumRaw is not hex")
             }
-            return DatumOption(datum: try PlutusData.fromCBOR(data: data))
+            return try inlineDatum(data)
         }
         if let inline = entry["inlineDatum"], !inline.isNull {
             throw SwiftCardanoUtilsError.valueError(
@@ -520,6 +520,21 @@ public struct CardanoCLI: BinaryInterfaceable {
             )
         }
         return nil
+    }
+
+    /// The datum option of an inline datum written as `bytes`, keeping them: the ledger
+    /// hashes a datum over its bytes, and the same datum can be written in several ways.
+    private static func inlineDatum(_ bytes: Data) throws -> DatumOption {
+        // [1, #6.24(bytes .cbor plutus_data)], the length in the fewest bytes.
+        let length = withUnsafeBytes(of: UInt64(bytes.count).bigEndian) { Data($0) }
+        let head: Data
+        switch bytes.count {
+        case ..<0x18: head = Data([0x40 | UInt8(bytes.count)])
+        case ..<0x100: head = [0x58] + length.suffix(1)
+        case ..<0x1_0000: head = [0x59] + length.suffix(2)
+        default: head = [0x5a] + length.suffix(4)
+        }
+        return try DatumOption.fromCBOR(data: [0x82, 0x01, 0xd8, 0x18] + head + bytes)
     }
 
     /// Get the stake address information
