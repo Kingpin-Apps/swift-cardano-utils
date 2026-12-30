@@ -1,5 +1,8 @@
 import Testing
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import SwiftCardanoCore
 import Command
 import Mockable
@@ -1266,6 +1269,70 @@ struct PoolStateParamsToPoolParamsTests {
 
         await #expect(throws: Error.self) {
             _ = try await params.toPoolParams(poolOperator: pool, strict: true, session: session)
+        }
+    }
+
+    // MARK: - Script reward accounts and malformed data
+
+    private static let hash28 = String(repeating: "cd", count: 28)
+
+    private func entry(
+        account: String = "{\"keyHash\":\"\(hash28)\"}",
+        vrf: String = String(repeating: "ab", count: 32),
+        owner: String = hash28,
+        ipv4: String = "1.2.3.4",
+        ipv6: String = "::1"
+    ) -> String {
+        """
+        {"poolParams":{"spsCost":1,"spsDeposit":1,"spsMargin":0.1,"spsMetadata":null,"spsOwners":["\(owner)"],
+        "spsPledge":1,"spsRelays":[{"single host address":{"IPv4":"\(ipv4)","IPv6":"\(ipv6)","port":1}}],
+        "spsAccountId":\(account),"spsVrf":"\(vrf)"},"futurePoolParams":null,"retiring":null}
+        """
+    }
+
+    @Test("A pool with a script reward account is read beside the others", arguments: ["Mainnet", "Testnet"])
+    func testScriptRewardAccount(network: String) async throws {
+        let script = String(repeating: "11", count: 28), other = String(repeating: "22", count: 28)
+        let json = "{\"\(script)\":\(entry(account: "{\"scriptHash\":\"\(script)\"}")),\"\(other)\":\(entry())}"
+        let decoder = JSONDecoder()
+        decoder.userInfo[.poolStateNetwork] = network
+        let state = try decoder.decode(PoolState.self, from: Data(json.utf8))
+        #expect(state.pools.count == 2)
+
+        let pool = try PoolOperator(from: Data(repeating: 0x11, count: 28))
+        let params = try #require(state.pools[pool]?.poolParams)
+        #expect(params.rewardAccount.scriptHash == script)
+        #expect(params.rewardAccount.keyHash.isEmpty)
+        let account = try await params.toPoolParams(poolOperator: pool).rewardAccount.payload
+        #expect(account == Data([network == "Mainnet" ? 0xF1 : 0xF0]) + Data(repeating: 0x11, count: 28))
+
+        let copy = try JSONDecoder().decode(
+            PoolStateRewardAccount.self, from: JSONEncoder().encode(params.rewardAccount))
+        #expect(copy.scriptHash == script)
+        #expect(copy.network == network)
+    }
+
+    @Test("toPoolParams throws on a malformed hash or address")
+    func testMalformedFieldsThrow() async throws {
+        let pool = try PoolOperator(from: Data(repeating: 1, count: 28))
+        func convert(_ json: String) async throws -> PoolParams {
+            try await JSONDecoder().decode(PoolStateEntry.self, from: Data(json.utf8))
+                .poolParams.toPoolParams(poolOperator: pool)
+        }
+        _ = try await convert(entry())
+        for json in [
+            entry(vrf: "zz"), entry(vrf: Self.hash28), entry(vrf: String(repeating: "+f", count: 32)),
+            entry(owner: "zz"), entry(owner: Self.hash28 + "a"), entry(ipv4: "999.1.1.1"), entry(ipv6: "x"),
+            entry(account: "{\"keyHash\":\"abcd\"}"),
+        ] {
+            await #expect(throws: SwiftCardanoUtilsError.self) { try await convert(json) }
+        }
+    }
+
+    @Test("A pool id that is not 28 bytes of hex throws")
+    func testMalformedPoolIdThrows() {
+        #expect(throws: (any Error).self) {
+            try JSONDecoder().decode(PoolState.self, from: Data("{\"zz11\":\(entry())}".utf8))
         }
     }
 }

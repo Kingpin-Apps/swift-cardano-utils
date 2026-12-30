@@ -103,7 +103,7 @@ let container = ContainerConfig(
     imageName: "cardanosolutions/ogmios:v6.13",
     containerName: "ogmios",
     volumes: ["/ipc:/ipc"],
-    ports: ["1337:1337"],
+    ports: ["127.0.0.1:1337:1337"],
     restart: "unless-stopped",
     detach: true
 )

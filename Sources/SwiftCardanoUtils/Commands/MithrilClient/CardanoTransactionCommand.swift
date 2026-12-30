@@ -29,7 +29,7 @@ public struct CardanoTransactionCommandImpl: MithrilCommandProtocol {
     ///  - hash: The snapshot hash to show details for
     ///  - arguments: Additional arguments for the show command
     public func snapshotShow(hash: String, arguments: [String] = []) async throws -> String {
-        return try await executeCommand("snapshot", arguments: ["show", hash] + arguments)
+        return try await executeCommand("snapshot", arguments: ["show", try positional(hash, "hash")] + arguments)
     }
     
     // MARK: - Certify Commands
@@ -41,8 +41,9 @@ public struct CardanoTransactionCommandImpl: MithrilCommandProtocol {
     public func certify(transactionHashes: [String], arguments: [String] = []) async throws -> String {
         var args: [String] = []
         for hash in transactionHashes {
-            args.append(contentsOf: ["--transaction-hash", hash])
+            args.append(contentsOf: ["--transaction-hash", try positional(hash, "transaction hash")])
         }
+        args.append(contentsOf: genesisVerificationKeyArgs)
         args.append(contentsOf: arguments)
         return try await executeCommand("certify", arguments: args)
     }

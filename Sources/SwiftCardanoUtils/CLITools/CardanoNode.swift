@@ -20,6 +20,9 @@ public struct CardanoNode: BinaryRunnable {
     
     public let commandRunner: any CommandRunning
 
+    /// The image's entrypoint script starts the node when its first argument is `run`.
+    public var containerCommandPrefix: [String] { [binaryPath.string] }
+
     public init(
         configuration: Config,
         logger: Logging.Logger? = nil,
@@ -27,7 +30,7 @@ public struct CardanoNode: BinaryRunnable {
     ) async throws {
         guard let cardanoConfig = configuration.cardano else {
             throw SwiftCardanoUtilsError.configurationMissing(
-                "Cardano configuration missing: \(configuration)"
+                "Cardano configuration missing"
             )
         }
         
@@ -49,7 +52,7 @@ public struct CardanoNode: BinaryRunnable {
             guard let nodePath = cardanoConfig.node else {
                 throw SwiftCardanoUtilsError.binaryNotFound("cardano-node path not configured")
             }
-            self.binaryPath = nodePath
+            self.binaryPath = try Self.resolveBinary(nodePath)
             try Self.checkBinary(binary: self.binaryPath)
         }
 
@@ -70,17 +73,12 @@ public struct CardanoNode: BinaryRunnable {
             logger: self.logger
         )
 
-        // Setup node socket environment variable
-        if let socket = cardanoConfig.socket {
-            Environment.set(.cardanoSocketPath, value: socket.string)
-        }
-
         // Version check is skipped in container run-mode because the container
         // has not been launched yet — call start() first.
         if cardanoConfig.container == nil {
             guard cardanoConfig.socket != nil else {
                 throw SwiftCardanoUtilsError.configurationMissing(
-                    "Cardano node socket path is required for cardano-node run: \(cardanoConfig)"
+                    "Cardano node socket path is required for cardano-node run"
                 )
             }
             try await checkVersion()
@@ -93,8 +91,8 @@ public struct CardanoNode: BinaryRunnable {
     public func start(useDefaultEntrypoint: Bool = false) async throws -> Void {
         
         // In non-container (binary) mode the first positional argument to
-         // cardano-node is "run".  In container mode "run" is already captured
-        // in binaryPath (the entrypoint routing word), so we must NOT repeat
+        // cardano-node is "run".  In container mode "run" comes from
+        // containerCommandPrefix (the entrypoint routing word), so we must NOT repeat
         // it here — that would produce ["run", "run", "--config", ...].
         var arguments: [String] = cardanoConfig.container == nil ? ["run"] : []
         

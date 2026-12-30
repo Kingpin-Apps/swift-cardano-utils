@@ -18,6 +18,9 @@ public struct Kupo: BinaryRunnable {
     
     public let commandRunner: any CommandRunning
 
+    /// The container of this tool's own configuration section, not that of the node.
+    public var container: ContainerConfig? { kupoConfig.container }
+
     public init(
         configuration: Config,
         logger: Logging.Logger? = nil,
@@ -25,7 +28,7 @@ public struct Kupo: BinaryRunnable {
     ) async throws {
         guard let cardanoConfig = configuration.cardano else {
             throw SwiftCardanoUtilsError.configurationMissing(
-                "Cardano configuration missing: \(configuration)"
+                "Cardano configuration missing"
             )
         }
         
@@ -36,7 +39,7 @@ public struct Kupo: BinaryRunnable {
         
         guard let kupoConfig = configuration.kupo else {
             throw SwiftCardanoUtilsError.configurationMissing(
-                "Kupo configuration missing: \(configuration)"
+                "Kupo configuration missing"
             )
         }
         self.kupoConfig = kupoConfig
@@ -50,7 +53,7 @@ public struct Kupo: BinaryRunnable {
             guard let binaryPath = kupoConfig.binary else {
                 throw SwiftCardanoUtilsError.valueError("Kupo binary path is required")
             }
-            self.binaryPath = binaryPath
+            self.binaryPath = try Self.resolveBinary(binaryPath)
             try Self.checkBinary(binary: self.binaryPath)
         }
 
@@ -179,6 +182,6 @@ public struct Kupo: BinaryRunnable {
         let output = try await runCommand(["--version"])
         // Handle output like v2.3.4
         let versionString = output.split(separator: "v").last ?? ""
-        return String(versionString)
+        return versionString.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

@@ -20,9 +20,11 @@ public struct TransactionCommandImpl: CommandProtocol {
     }
     
     /// Build a balanced transaction (automatically calculates fees) - returns fee amount
+    ///
+    /// - Throws: ``SwiftCardanoUtilsError/invalidOutput(_:)`` if the output does not state the fee
     public func build(arguments: [String]) async throws -> Int {
         let result = try await executeCommand("build", arguments: arguments + networkArgs)
-        return Int(result.components(separatedBy: .whitespaces).last ?? "0") ?? 0
+        return try Self.lovelace(in: result)
     }
     
     /// Build a balanced transaction without access to a live node (automatically estimates fees)
@@ -36,15 +38,38 @@ public struct TransactionCommandImpl: CommandProtocol {
     }
     
     /// Calculate the minimum fee for a transaction - returns fee amount
+    ///
+    /// - Throws: ``SwiftCardanoUtilsError/invalidOutput(_:)`` if the output does not state the fee
     public func calculateMinFee(arguments: [String]) async throws -> Int {
         let result = try await executeCommand("calculate-min-fee", arguments: arguments + networkArgs)
-        return Int(result.components(separatedBy: .whitespaces).first ?? "0") ?? 0
+        return try Self.lovelace(in: result)
     }
     
     /// Calculate the minimum required UTxO for a transaction output - returns amount
+    ///
+    /// - Throws: ``SwiftCardanoUtilsError/invalidOutput(_:)`` if the output does not state the amount
     public func calculateMinRequiredUtxo(arguments: [String]) async throws -> Int {
         let result = try await executeCommand("calculate-min-required-utxo", arguments: arguments)
-        return Int(result.components(separatedBy: .whitespaces).last ?? "0") ?? 0
+        return try Self.lovelace(in: result)
+    }
+    
+    /// The lovelace amount that a command printed: `171045`, `171045 Lovelace`, `Lovelace 171045`,
+    /// `Coin 171045`, each also after `Estimated transaction fee:`, or `{ "fee": 171045 }`.
+    static func lovelace(in output: String) throws -> Int {
+        struct Fee: Decodable { let fee: Int }
+        if let result = try? JSONDecoder().decode(Fee.self, from: Data(output.utf8)), result.fee >= 0 {
+            return result.fee
+        }
+        let amounts = output.split(whereSeparator: \.isNewline).compactMap {
+            $0.wholeMatch(
+                of: /\s*(?:Estimated transaction fee:\s*)?(?:(?:Coin|Lovelace)\s+)?(\d+)(?:\s+Lovelace)?\s*/
+                    .ignoresCase()
+            )?.1
+        }
+        guard amounts.count == 1, let amount = Int(amounts[0]) else {
+            throw SwiftCardanoUtilsError.invalidOutput("Could not read a lovelace amount from: \(output)")
+        }
+        return amount
     }
     
     /// Calculate the hash of script data

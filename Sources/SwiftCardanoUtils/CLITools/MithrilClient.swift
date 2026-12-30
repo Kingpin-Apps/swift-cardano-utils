@@ -25,6 +25,9 @@ public struct MithrilClient: BinaryInterfaceable {
     
     public let mithrilConfig: MithrilConfig
     
+    /// The container of this tool's own configuration section, not that of the node.
+    public var container: ContainerConfig? { mithrilConfig.container }
+
     /// Initialize with optional configuration
     public init(
         configuration: Config,
@@ -33,12 +36,12 @@ public struct MithrilClient: BinaryInterfaceable {
     ) async throws {
         guard let cardanoConfig = configuration.cardano else {
             throw SwiftCardanoUtilsError.configurationMissing(
-                "Cardano configuration missing: \(configuration)"
+                "Cardano configuration missing"
             )
         }
         guard let mithrilConfig = configuration.mithril else {
             throw SwiftCardanoUtilsError.configurationMissing(
-                "Mithril configuration missing: \(configuration)"
+                "Mithril configuration missing"
             )
         }
         
@@ -55,7 +58,7 @@ public struct MithrilClient: BinaryInterfaceable {
             guard let mithrilPath = mithrilConfig.binary else {
                 throw SwiftCardanoUtilsError.binaryNotFound("mithril-client path not configured")
             }
-            self.binaryPath = mithrilPath
+            self.binaryPath = try Self.resolveBinary(mithrilPath)
             try Self.checkBinary(binary: self.binaryPath)
         }
 

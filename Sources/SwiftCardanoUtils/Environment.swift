@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import SystemPackage
 
 /// Environment variables
@@ -25,10 +26,7 @@ public enum Environment: String, CaseIterable {
     case ancillaryVerificationKey = "ANCILLARY_VERIFICATION_KEY"
     
     static func get(_ name: Environment) -> String? {
-        guard let cString = getenv(name.rawValue) else {
-            return nil
-        }
-        return String(cString: cString)
+        withLock { getenv(name.rawValue).map { String(cString: $0) } }
     }
     
     static func getFilePath(_ name: Environment) -> FilePath? {
@@ -38,12 +36,30 @@ public enum Environment: String, CaseIterable {
         return nil
     }
     
+    /// Sets a variable of this process, or removes it when `value` is `nil`.
+    ///
+    /// This package never reads the environment at the same time. Other code might, and on Linux
+    /// that can crash, so set variables before you start other work.
     static func set(_ name: Environment, value: String?) {
-        if value == nil {
-            _ = unsetenv(name.rawValue)
-        } else {
-            setenv(name.rawValue, value!, 1)
+        withLock {
+            if let value {
+                _ = setenv(name.rawValue, value, 1)
+            } else {
+                _ = unsetenv(name.rawValue)
+            }
         }
+    }
+
+    /// All variables of this process.
+    static func all() -> [String: String] {
+        withLock { ProcessInfo.processInfo.environment }
+    }
+
+    private static let lock = Mutex(())
+
+    /// Keeps a change of the environment apart from every read in this package.
+    static func withLock<T>(_ body: () -> T) -> T {
+        lock.withLock { _ in body() }
     }
     
     static func getEnv() -> [String: String] {

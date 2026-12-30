@@ -54,6 +54,9 @@ let package = Package(
                 .product(name: "Mockable", package: "Mockable")],
             resources: [
                 .copy("data")
+            ],
+            swiftSettings: [
+                .define("MOCKING", .when(configuration: .debug))
             ]
         ),
     ]

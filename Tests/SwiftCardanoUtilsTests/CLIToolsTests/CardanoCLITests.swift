@@ -511,7 +511,7 @@ struct CardanoCLITests {
         let config = createTestConfiguration()
         let runner = createCardanoCLIMockCommandRunner(config: config)
         let customFile = FileManager.default.temporaryDirectory
-            .appendingPathComponent("custom-protocol.json")
+            .appendingPathComponent("custom-protocol-\(UUID().uuidString).json")
         
         given(runner)
             .run(
@@ -737,30 +737,6 @@ struct CardanoCLITests {
     }
     
     // MARK: - Environment and Configuration Tests
-    
-    @Test("CardanoCLI sets environment variables correctly")
-    func testEnvironmentVariableSetting() async throws {
-        let config = createTestConfiguration()
-        let runner = createCardanoCLIMockCommandRunner(config: config)
-        _ = try await CardanoCLI(configuration: config, commandRunner: runner)
-        
-        // Store original value to restore later
-        let originalValue = ProcessInfo.processInfo.environment["CARDANO_NODE_SOCKET_PATH"]
-        
-        // Check that CARDANO_NODE_SOCKET_PATH was set
-        let socketPath = ProcessInfo.processInfo.environment["CARDANO_NODE_SOCKET_PATH"]
-        #expect(socketPath != nil, "CARDANO_NODE_SOCKET_PATH should be set")
-        
-        // In a test environment, the environment variable may already be set to a different value
-        // The important thing is that CardanoCLI initialization completed successfully
-        // and the environment variable has some value
-        #expect(!socketPath!.isEmpty, "Environment variable should not be empty")
-        
-        // Restore original environment if it existed
-        if let original = originalValue, original != socketPath {
-            Environment.set(.cardanoSocketPath, value: original)
-        }
-    }
     
     @Test("CardanoCLI creates working directory")
     func testWorkingDirectoryCreation() async throws {

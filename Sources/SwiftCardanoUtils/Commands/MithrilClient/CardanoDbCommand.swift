@@ -32,7 +32,7 @@ public struct CardanoDbCommandImpl: MithrilCommandProtocol {
     ///   - digest: The snapshot digest to show details for
     ///   - arguments: Additional arguments for the show command
     public func snapshotShow(digest: String, arguments: [String] = []) async throws -> String {
-        return try await executeCommand("snapshot", arguments: ["show", digest] + arguments)
+        return try await executeCommand("snapshot", arguments: ["show", try positional(digest, "digest")] + arguments)
     }
     
     // MARK: - Download Commands
@@ -51,6 +51,7 @@ public struct CardanoDbCommandImpl: MithrilCommandProtocol {
         ancillaryVerificationKey: String? = nil,
         arguments: [String] = []
     ) async throws -> String {
+        let digest = try positional(digest, "digest")
         var args: [String] = []
         
         if let dir = downloadDir {
@@ -97,6 +98,7 @@ public struct CardanoDbCommandImpl: MithrilCommandProtocol {
             }
         }
         
+        args.append(contentsOf: genesisVerificationKeyArgs)
         args.append(digest)
         args.append(contentsOf: arguments)
         
@@ -126,6 +128,6 @@ public struct CardanoDbCommandImpl: MithrilCommandProtocol {
     /// Verify a downloaded Cardano database snapshot
     /// - Parameter arguments: Additional arguments for verification
     public func verify(arguments: [String] = []) async throws -> String {
-        return try await executeCommand("verify", arguments: arguments)
+        return try await executeCommand("verify", arguments: genesisVerificationKeyArgs + arguments)
     }
 }

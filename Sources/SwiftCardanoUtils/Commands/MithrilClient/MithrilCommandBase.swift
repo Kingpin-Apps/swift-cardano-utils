@@ -1,9 +1,6 @@
 import Foundation
 import SwiftCardanoCore
 import Logging
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 // MARK: - Mithril Command Base Infrastructure
 
@@ -37,41 +34,24 @@ extension MithrilCommandProtocol {
         }
     }
     
-    /// Get the genesis verification key arguments if configured
+    /// The option for the configured genesis verification key, for the commands that check a
+    /// certificate chain. The key of the configuration comes before `GENESIS_VERIFICATION_KEY`.
     var genesisVerificationKeyArgs: [String] {
-        get async throws {
-            if let key = mithrilConfig.genesisVerificationKey {
-                return ["--genesis-verification-key", key]
-            } else if let key = Environment.get(.genesisVerificationKey) {
-                return ["--genesis-verification-key", key]
-            } else {
-                let genesisKeyURL: URL
-                switch baseCLI.cardanoConfig.network {
-                    case .mainnet:
-                        genesisKeyURL = URL(
-                            string: "https://raw.githubusercontent.com/input-output-hk/mithril/main/mithril-infra/configuration/release-mainnet/genesis.vkey"
-                        )!
-                    case .preprod:
-                        genesisKeyURL = URL(
-                            string: "https://raw.githubusercontent.com/input-output-hk/mithril/main/mithril-infra/configuration/release-preprod/genesis.vkey"
-                        )!
-                    case .preview:
-                        genesisKeyURL = URL(
-                            string: "https://raw.githubusercontent.com/input-output-hk/mithril/main/mithril-infra/configuration/pre-release-preview/genesis.vkey"
-                        )!
-                    default:
-                        return []
-                }
-                
-                let (key, response) = try await URLSession.shared.data(from: genesisKeyURL)
-                guard let httpResponse = response as? HTTPURLResponse,
-                      (200...299).contains(httpResponse.statusCode)
-                else {
-                    throw SwiftCardanoUtilsError.networkError("Failed to fetch genesis verification key from URL: \(genesisKeyURL)")
-                }
-                return ["--genesis-verification-key", key.toString]
-            }
+        guard let key = mithrilConfig.genesisVerificationKey ?? Environment.get(.genesisVerificationKey) else {
+            return []
         }
+        return ["--genesis-verification-key", key]
+    }
+    
+    /// Returns `value` if it can be passed as an argument of its own.
+    ///
+    /// - Throws: ``SwiftCardanoUtilsError/invalidParameters(_:)`` if the client would read it as an
+    ///   option
+    func positional(_ value: String, _ name: String) throws -> String {
+        guard !value.isEmpty, !value.hasPrefix("-") else {
+            throw SwiftCardanoUtilsError.invalidParameters("Invalid \(name): \"\(value)\"")
+        }
+        return value
     }
     
     /// Execute a command with aggregator endpoint included

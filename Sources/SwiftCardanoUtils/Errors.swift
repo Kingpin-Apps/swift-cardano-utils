@@ -25,7 +25,7 @@ public enum SwiftCardanoUtilsError: Error, LocalizedError {
             case .binaryNotFound(let path):
                 return "Binary not found at: \(path)"
             case .commandFailed(let command, let error):
-                return "Command failed: \(command.joined(separator: " ")). Error: \(error)"
+                return "Command failed: \(SecretArguments.redacted(command).joined(separator: " ")). Error: \(error)"
             case .processAlreadyRunning:
                 return "Process is already running"
             case .configurationMissing(let message):

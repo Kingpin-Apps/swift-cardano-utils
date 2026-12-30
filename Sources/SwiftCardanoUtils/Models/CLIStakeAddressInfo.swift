@@ -70,7 +70,7 @@ struct CLIStakeAddressInfo: Decodable {
             return try PoolOperator(from: bech32)
         }
         if let hex = try object.decodeIfPresent(String.self, forKey: .stakePoolHex) {
-            return try PoolOperator(from: hex.hexStringToData)
+            return try PoolOperator(from: hashBytes(hex, length: 28, "pool id"))
         }
         throw SwiftCardanoUtilsError.invalidOutput("Unrecognized stakeDelegation format")
     }
@@ -90,10 +90,10 @@ struct CLIStakeAddressInfo: Decodable {
 
         let object = try container.nestedContainer(keyedBy: VoteDelegationKeys.self, forKey: .voteDelegation)
         if let hex = try object.decodeIfPresent(String.self, forKey: .keyHash) {
-            return try DRep(from: hex.hexStringToData, as: .keyHash)
+            return try DRep(from: hashBytes(hex, length: 28, "DRep id"), as: .keyHash)
         }
         if let hex = try object.decodeIfPresent(String.self, forKey: .scriptHash) {
-            return try DRep(from: hex.hexStringToData, as: .scriptHash)
+            return try DRep(from: hashBytes(hex, length: 28, "DRep id"), as: .scriptHash)
         }
         if let bech32 = try object.decodeIfPresent(String.self, forKey: .cip129Bech32) {
             return try DRep(from: bech32)

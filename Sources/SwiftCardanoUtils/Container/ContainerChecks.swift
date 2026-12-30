@@ -20,7 +20,8 @@ public enum ContainerChecks {
     ///   - config: The container configuration specifying the runtime and image name.
     ///   - logger: Optional logger for diagnostic messages.
     /// - Throws: `SwiftCardanoUtilsError.binaryNotFound` if the image is not found locally,
-    ///           or `SwiftCardanoUtilsError.commandFailed` if the runtime CLI cannot be invoked.
+    ///           or `SwiftCardanoUtilsError.commandFailed` if the runtime CLI cannot be invoked or
+    ///           reports an error, such as when its daemon is not running.
     public static func checkImage(
         config: ContainerConfig,
         logger: Logger = Logger(label: "ContainerChecks")
@@ -30,32 +31,42 @@ public enum ContainerChecks {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = [runtime, "images", "--quiet", "--filter", "reference=\(image)"]
-        process.environment = ProcessInfo.processInfo.environment
+        let command = [runtime, "images", "--quiet", "--filter", "reference=\(image)"]
+        process.arguments = command
+        process.environment = Environment.all()
         process.currentDirectoryURL = URL(
             fileURLWithPath: FileManager.default.currentDirectoryPath
         )
 
         let outputPipe = Pipe()
-        let errorPipe  = Pipe()
         process.standardOutput = outputPipe
-        process.standardError  = errorPipe
+        process.standardError  = FileHandle.nullDevice
 
         do {
-            try process.run()
-            process.waitUntilExit()
+            try process.runWithSignals()
         } catch {
             throw SwiftCardanoUtilsError.commandFailed(
-                [runtime, "images", "--quiet", "--filter", "reference=\(image)"],
+                command,
                 "Failed to query container image. " +
                 "Ensure '\(runtime)' is installed and the daemon is running. " +
                 "Error: \(error.localizedDescription)"
             )
         }
 
+        // Read before waiting: a full pipe would block the child for ever.
         let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
-        let output = String(data: outputData, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        process.waitUntilExit()
+        let output = String(decoding: outputData, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard process.terminationStatus == 0 else {
+            throw SwiftCardanoUtilsError.commandFailed(
+                command,
+                "Failed to query container image. " +
+                "Ensure '\(runtime)' is installed and the daemon is running. " +
+                "It exited with the code \(process.terminationStatus)."
+            )
+        }
 
         guard !output.isEmpty else {
             throw SwiftCardanoUtilsError.binaryNotFound(

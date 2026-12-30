@@ -122,7 +122,7 @@ public struct KupoConfig: Codable, Sendable {
     public static func `default`() throws -> KupoConfig {
         return KupoConfig(
             binary: try? Kupo.getBinaryPath(),
-            host: "0.0.0.0",
+            host: "127.0.0.1",
             port: 1442,
             since: "origin",
             matches: ["*"],

@@ -260,8 +260,13 @@ public struct CardanoConfig: Codable, Sendable {
         
         self.shutdownIpc = config.int(forKey: key(.shutdownIpc))
         
-        if let shutdownOnSlotSynced = config.int(forKey: key(.shutdownOnSlotSynced)), shutdownOnSlotSynced < 0 {
-            self.shutdownOnSlotSynced = UInt64(shutdownOnSlotSynced)
+        if let slot = config.int(forKey: key(.shutdownOnSlotSynced)) {
+            guard let slot = UInt64(exactly: slot) else {
+                throw SwiftCardanoUtilsError.valueError(
+                    "cardano.\(CodingKeys.shutdownOnSlotSynced.rawValue) must not be negative: \(slot)"
+                )
+            }
+            self.shutdownOnSlotSynced = slot
         } else {
             self.shutdownOnSlotSynced = nil
         }
@@ -270,14 +275,7 @@ public struct CardanoConfig: Codable, Sendable {
         self.mempoolCapacityOverride = config.int(forKey: key(.mempoolCapacityOverride))
         self.noMempoolCapacityOverride = config.bool(forKey: key(.noMempoolCapacityOverride))
         
-        // `Network.custom` encodes as its bare protocol magic, so a devnet's network
-        // comes back from TOML/JSON/YAML as an integer, which the string read does not
-        // coerce. Without the int fallback a custom magic silently became `.mainnet`,
-        // aiming every address, CLI invocation, and chain query at the wrong network.
-        self.network =
-            config.string(forKey: key(.network), as: Network.self)
-            ?? config.int(forKey: key(.network)).map { Network.custom($0) }
-            ?? .mainnet
+        self.network = try Network(config: config, key: key(.network)) ?? .mainnet
         self.era = Era(from: config.string(forKey: key(.era)) ?? "conway")
         self.ttlBuffer = config.int(
             forKey: key(.ttlBuffer),
@@ -292,6 +290,11 @@ public struct CardanoConfig: Codable, Sendable {
         self.container = try ContainerConfig.tryInit(config: config, namespace: "cardano.container")
     }
 
+    /// The configuration found in the environment and in `PATH`. The network is `NETWORK`, or
+    /// mainnet when that is not set.
+    ///
+    /// - Throws: ``SwiftCardanoUtilsError/unsupportedNetwork(_:)`` if `NETWORK` is set to an
+    ///   unknown network.
     public static func `default`() throws -> CardanoConfig {
         return CardanoConfig(
             cli: try? CardanoCLI.getBinaryPath(),
@@ -322,9 +325,7 @@ public struct CardanoConfig: Codable, Sendable {
             shutdownOnBlockSynced: nil,
             mempoolCapacityOverride: nil,
             noMempoolCapacityOverride: nil,
-            network: Network(
-                from: Environment.get(.network) ?? "mainnet"
-            ),
+            network: try Environment.get(.network).map { try Network(named: $0) } ?? .mainnet,
             era: .conway,
             ttlBuffer: 3600,
             workingDir: FilePath(FileManager.default.currentDirectoryPath),

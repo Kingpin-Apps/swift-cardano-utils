@@ -96,7 +96,7 @@ public struct OgmiosConfig: Codable, Sendable {
     public static func `default`() throws -> OgmiosConfig {
         return OgmiosConfig(
             binary: try? Ogmios.getBinaryPath(),
-            host: "0.0.0.0",
+            host: "127.0.0.1",
             port: 1337,
             timeout: 30,
             maxInFlight: 100,

@@ -218,7 +218,7 @@ You can also load configuration from a JSON file:
   },
   "ogmios": {
     "binary": "/usr/local/bin/ogmios",
-    "host": "0.0.0.0",
+    "host": "127.0.0.1",
     "port": 1337,
     "timeout": 30,
     "max_in_flight": 100,
@@ -228,7 +228,7 @@ You can also load configuration from a JSON file:
   },
   "kupo": {
     "binary": "/usr/local/bin/kupo",
-    "host": "0.0.0.0",
+    "host": "127.0.0.1",
     "port": 1442,
     "since": "origin",
     "matches": ["*"],
@@ -261,6 +261,8 @@ The package supports different Cardano networks:
 .sanchonet     // SanchoNet testnet (magic: 4)
 .custom(Int)   // Custom network with magic number
 ```
+
+A network name or magic that is not recognised throws `SwiftCardanoUtilsError.unsupportedNetwork`. Without a `network` setting, mainnet is used.
 
 ### Network Configuration
 
@@ -482,7 +484,7 @@ let ogmiosConfig = OgmiosConfig(
         imageName: "cardanosolutions/ogmios:v6.13",
         containerName: "ogmios",
         volumes: ["/ipc:/ipc"],
-        ports: ["1337:1337"],
+        ports: ["127.0.0.1:1337:1337"],
         detach: true
     )
 )
@@ -495,11 +497,15 @@ let kupoConfig = KupoConfig(
         imageName: "cardanosolutions/kupo:v2.10",
         containerName: "kupo",
         volumes: ["/data:/db", "/ipc:/ipc"],
-        ports: ["1442:1442"],
+        ports: ["127.0.0.1:1442:1442"],
         detach: true
     )
 )
 ```
+
+Ogmios and Kupo have no authentication, so they listen on `127.0.0.1` by default. In a container they must listen on `0.0.0.0` to be reachable at all; publish the port on `127.0.0.1` to keep it on this machine.
+
+Values in `environment` are handed to the container runtime through its own environment, so they do not show in the process list. Variables that the runtime reads itself, such as `HOME` or `DOCKER_HOST`, are the exception.
 
 ### Exec-Mode Example (CLI Tools)
 
@@ -573,7 +579,7 @@ Container config is embedded inside any service block using `snake_case` keys:
       "runtime": "docker",
       "image_name": "cardanosolutions/ogmios:v6.13",
       "container_name": "ogmios",
-      "ports": ["1337:1337"],
+      "ports": ["127.0.0.1:1337:1337"],
       "detach": true
     }
   }

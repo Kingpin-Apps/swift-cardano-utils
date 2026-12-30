@@ -1,15 +1,17 @@
 import Foundation
 import SystemPackage
 
+// Options are passed as one argument, `--option=value`. As two, a value that starts with a hyphen,
+// such as a text to sign, would be read as another option. cardano-signer accepts its numeric options
+// (nonce, vote-weight, vote-purpose) only as two arguments.
+
 extension CardanoSigner {
     
     /// Implementation of sign commands
     public struct SignCommandImpl: CommandProtocol {
         var baseCLI: any BinaryInterfaceable
         
-        var baseCommand: [String] {
-            ["sign"]
-        }
+        var baseCommand: [String] { [] }
         
         init(baseCLI: any BinaryInterfaceable) {
             self.baseCLI = baseCLI
@@ -43,6 +45,11 @@ extension CardanoSigner {
         ///  - outCBOR: Path to write binary metadata.cbor file (CIP-36, CIP-88)
         ///  - outputFormat: Output format (json, json-extended, or cborHex default for CIP-36/CIP-88)
         ///  - outFile: Path to output file
+        /// - Throws: ``SwiftCardanoUtilsError/invalidParameters(_:)`` if a parameter that `mode`
+        ///   needs is missing
+        /// - Important: Pass `secretKey` as the path of a key file. A key given as hex or bech32 is
+        ///   a command line argument, which all users of the machine can read in the process list
+        ///   while the command runs.
         public func callAsFunction(
             mode: CipSignMode,
             calidusPublicKey: String? = nil,
@@ -77,8 +84,8 @@ extension CardanoSigner {
                         dataHex: dataHex,
                         dataText: dataText,
                         dataFile: dataFile,
-                        secretKey: secretKey!,
-                        address: address!,
+                        secretKey: try required(secretKey, "secretKey", for: mode),
+                        address: try required(address, "address", for: mode),
                         noHashCheck: noHashCheck,
                         hashed: hashed,
                         noPayload: noPayload,
@@ -94,8 +101,8 @@ extension CardanoSigner {
                         dataHex: dataHex,
                         dataText: dataText,
                         dataFile: dataFile,
-                        secretKey: secretKey!,
-                        address: address!,
+                        secretKey: try required(secretKey, "secretKey", for: mode),
+                        address: try required(address, "address", for: mode),
                         noHashCheck: noHashCheck,
                         hashed: hashed,
                         noPayload: noPayload,
@@ -110,7 +117,7 @@ extension CardanoSigner {
                     return try await cip36(
                         votePublicKeys: votePublicKeys,
                         voteWeights: voteWeights,
-                        secretKey: secretKey!,
+                        secretKey: try required(secretKey, "secretKey", for: mode),
                         paymentAddress: paymentAddress,
                         nonce: nonce,
                         votePurpose: votePurpose,
@@ -122,26 +129,34 @@ extension CardanoSigner {
                     )
                 case .cip88:
                     return try await cip88(
-                        calidusPublicKey: calidusPublicKey!,
-                        secretKey: secretKey!,
+                        calidusPublicKey: try required(calidusPublicKey, "calidusPublicKey", for: mode),
+                        secretKey: try required(secretKey, "secretKey", for: mode),
                         nonce: nonce,
                         includeSecret: includeSecret,
                         outputFormat: outputFormat,
                         outFile: outFile,
-                        outCbor: outFile
+                        outCbor: outCBOR.map { FilePath($0) }
                     )
                 case .cip100:
                     return try await cip100(
                         data: dataText,
                         dataFile: dataFile,
-                        secretKey: secretKey!,
-                        authorName: authorName!,
+                        secretKey: try required(secretKey, "secretKey", for: mode),
+                        authorName: try required(authorName, "authorName", for: mode),
                         address: address,
                         replace: replace,
                         disableSafeMode: disableSafeMode,
                         outFile: outFile
                     )
             }
+        }
+        
+        /// The value of a parameter that only some modes need.
+        private func required(_ value: String?, _ name: String, for mode: CipSignMode) throws -> String {
+            guard let value else {
+                throw SwiftCardanoUtilsError.invalidParameters("\(name) is required for \(mode)")
+            }
+            return value
         }
         
         /// Sign payload in CIP-8/CIP-30 mode (COSE_Sign1)
@@ -252,7 +267,7 @@ extension CardanoSigner {
             if !deregister {
                 if let keys = votePublicKeys {
                     for key in keys {
-                        args.append(contentsOf: ["--vote-public-key", key])
+                        args.append("--vote-public-key=\(key)")
                     }
                 }
                 
@@ -264,14 +279,14 @@ extension CardanoSigner {
                 
                 // Payment address is required for registration
                 if let address = paymentAddress {
-                    args.append(contentsOf: ["--payment-address", address])
+                    args.append("--payment-address=\(address)")
                 } else {
                     throw SwiftCardanoUtilsError.invalidOutput("Payment address is required for CIP-36 registration")
                 }
             }
             
             // Add secret key
-            args.append(contentsOf: ["--secret-key", secretKey])
+            args.append("--secret-key=\(secretKey)")
             
             // Add optional nonce
             if let n = nonce {
@@ -290,7 +305,7 @@ extension CardanoSigner {
             
             // Add testnet magic if specified
             if let magic = testnetMagic {
-                args.append(contentsOf: ["--testnet-magic", String(magic)])
+                args.append("--testnet-magic=\(magic)")
             }
             
             // Add output format
@@ -305,11 +320,11 @@ extension CardanoSigner {
             
             // Add output files if specified
             if let file = outFile {
-                args.append(contentsOf: ["--out-file", file])
+                args.append("--out-file=\(file)")
             }
             
             if let cbor = outCbor {
-                args.append(contentsOf: ["--out-cbor", cbor])
+                args.append("--out-cbor=\(cbor)")
             }
             
             return try await executeCommand("sign", arguments: args)
@@ -337,8 +352,8 @@ extension CardanoSigner {
             var args = ["--cip88"]
             
             // Add calidus public key and secret key
-            args.append(contentsOf: ["--calidus-public-key", calidusPublicKey])
-            args.append(contentsOf: ["--secret-key", secretKey])
+            args.append("--calidus-public-key=\(calidusPublicKey)")
+            args.append("--secret-key=\(secretKey)")
             
             // Add optional nonce
             if let n = nonce {
@@ -362,11 +377,11 @@ extension CardanoSigner {
             
             // Add output files if specified
             if let file = outFile {
-                args.append(contentsOf: ["--out-file", file.string])
+                args.append("--out-file=\(file.string)")
             }
             
             if let cbor = outCbor {
-                args.append(contentsOf: ["--out-cbor", cbor.string])
+                args.append("--out-cbor=\(cbor.string)")
             }
             
             return try await executeCommand("sign", arguments: args)
@@ -405,18 +420,18 @@ extension CardanoSigner {
             
             // Add data parameter
             if let text = data {
-                args.append(contentsOf: ["--data", text])
+                args.append("--data=\(text)")
             } else if let file = dataFile {
-                args.append(contentsOf: ["--data-file", file.string])
+                args.append("--data-file=\(file.string)")
             }
             
             // Add required parameters
-            args.append(contentsOf: ["--secret-key", secretKey])
-            args.append(contentsOf: ["--author-name", authorName])
+            args.append("--secret-key=\(secretKey)")
+            args.append("--author-name=\(authorName)")
             
             // Add optional address
             if let addr = address {
-                args.append(contentsOf: ["--address", addr])
+                args.append("--address=\(addr)")
             }
             
             // Add optional flags
@@ -430,7 +445,7 @@ extension CardanoSigner {
             
             // Add output file if specified
             if let file = outFile {
-                args.append(contentsOf: ["--out-file", file.string])
+                args.append("--out-file=\(file.string)")
             }
             
             return try await executeCommand("sign", arguments: args)
@@ -470,16 +485,16 @@ extension CardanoSigner {
             
             // Add data parameter
             if let hex = dataHex {
-                args.append(contentsOf: ["--data-hex", hex])
+                args.append("--data-hex=\(hex)")
             } else if let text = dataText {
-                args.append(contentsOf: ["--data", text])
+                args.append("--data=\(text)")
             } else if let file = dataFile {
-                args.append(contentsOf: ["--data-file", file.string])
+                args.append("--data-file=\(file.string)")
             }
             
             // Add secret key and address
-            args.append(contentsOf: ["--secret-key", secretKey])
-            args.append(contentsOf: ["--address", address])
+            args.append("--secret-key=\(secretKey)")
+            args.append("--address=\(address)")
             
             // Add optional flags
             if noHashCheck {
@@ -508,7 +523,7 @@ extension CardanoSigner {
             
             // Add testnet magic if specified
             if let magic = testnetMagic {
-                args.append(contentsOf: ["--testnet-magic", String(magic)])
+                args.append("--testnet-magic=\(magic)")
             }
             
             // Add output format
@@ -523,7 +538,7 @@ extension CardanoSigner {
             
             // Add output file if specified
             if let file = outFile {
-                args.append(contentsOf: ["--out-file", file.string])
+                args.append("--out-file=\(file.string)")
             }
             
             return try await executeCommand("sign", arguments: args)

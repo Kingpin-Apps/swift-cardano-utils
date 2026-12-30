@@ -6,6 +6,12 @@ import Command
 // MARK: - Cardano Signer CLI
 
 /// Wrapper struct for the cardano-signer tool
+///
+/// - Important: cardano-signer takes mnemonics, passphrases and keys only as command line
+///   arguments, except that a secret key can be the path of a key file. While a command runs, all
+///   users of the machine can read its arguments in the process list. This package hides these
+///   values in its errors and log messages, but it cannot hide them there. On a shared machine,
+///   pass key files and derive keys from mnemonics in process instead.
 public struct CardanoSigner: BinaryInterfaceable {
     public let binaryPath: FilePath
     public let workingDirectory: FilePath
@@ -26,7 +32,7 @@ public struct CardanoSigner: BinaryInterfaceable {
     ) async throws {
         guard let cardanoConfig = configuration.cardano else {
             throw SwiftCardanoUtilsError.configurationMissing(
-                "Cardano configuration missing: \(configuration)"
+                "Cardano configuration missing"
             )
         }
         
@@ -42,7 +48,7 @@ public struct CardanoSigner: BinaryInterfaceable {
             guard let signerPath = cardanoConfig.signer else {
                 throw SwiftCardanoUtilsError.binaryNotFound("cardano-signer path not configured")
             }
-            self.binaryPath = signerPath
+            self.binaryPath = try Self.resolveBinary(signerPath)
             try Self.checkBinary(binary: self.binaryPath)
         }
 
@@ -55,13 +61,21 @@ public struct CardanoSigner: BinaryInterfaceable {
         // Setup logger
         self.logger = logger ?? Logger(label: "CardanoSigner")
 
-        // Setup command runner — inject ContainerizedCommandRunner when container is configured
-        self.commandRunner = ContainerizedCommandRunner.resolve(
-            injected: commandRunner,
-            container: cardanoConfig.container,
-            mode: .exec,
-            logger: self.logger
-        )
+        // Setup command runner — inject ContainerizedCommandRunner when container is configured.
+        // The runner that starts the process gets no logger: it would log each command and its
+        // output, and here these can hold mnemonics and secret keys.
+        if let commandRunner {
+            self.commandRunner = commandRunner
+        } else if let container = cardanoConfig.container {
+            self.commandRunner = ContainerizedCommandRunner(
+                config: container,
+                mode: .exec,
+                inner: HostCommandRunner.make(),
+                logger: self.logger
+            )
+        } else {
+            self.commandRunner = HostCommandRunner.make()
+        }
 
         if cardanoConfig.container == nil {
             try await checkVersion()

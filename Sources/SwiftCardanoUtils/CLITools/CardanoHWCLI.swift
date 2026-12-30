@@ -28,7 +28,7 @@ public struct CardanoHWCLI: BinaryInterfaceable {
     ) async throws {
         guard let cardanoConfig = configuration.cardano else {
             throw SwiftCardanoUtilsError.configurationMissing(
-                "Cardano configuration missing: \(configuration)"
+                "Cardano configuration missing"
             )
         }
         
@@ -45,7 +45,7 @@ public struct CardanoHWCLI: BinaryInterfaceable {
             guard let hwCliPath = cardanoConfig.hwCli else {
                 throw SwiftCardanoUtilsError.binaryNotFound("cardano-hw-cli path not configured")
             }
-            self.binaryPath = hwCliPath
+            self.binaryPath = try Self.resolveBinary(hwCliPath)
             try Self.checkBinary(binary: self.binaryPath)
         }
 
@@ -89,7 +89,22 @@ public struct CardanoHWCLI: BinaryInterfaceable {
     }
     
     /// Start hardware wallet interaction process
+    ///
+    /// Looks for a ready device up to 10 times, with a pause of 10 seconds in between.
+    ///
+    /// - Parameter onlyForType: The only type to accept, or `nil` for any
+    /// - Returns: The type of the connected device
+    /// - Throws: ``SwiftCardanoUtilsError/deviceError(_:)`` if there is no ready device, and
+    ///   ``SwiftCardanoUtilsError/unsupportedVersion(_:_:)`` if its Cardano app is older than
+    ///   ``minLedgerCardanoApp`` or ``minTrezorCardanoApp``
     public func startHardwareWallet(onlyForType: HardwareWalletType? = nil) async throws -> HardwareWalletType {
+        try await startHardwareWallet(onlyForType: onlyForType, retryDelay: .seconds(10))
+    }
+    
+    func startHardwareWallet(
+        onlyForType: HardwareWalletType?,
+        retryDelay: Duration
+    ) async throws -> HardwareWalletType {
         logger.info("Preparing hardware wallet...")
         
         // In a real implementation, this would prompt the user
@@ -98,19 +113,25 @@ public struct CardanoHWCLI: BinaryInterfaceable {
         
         var deviceLocked = true
         var deviceInfo = ""
-        var attempts = 0
         let maxAttempts = 10
         
-        while deviceLocked && attempts < maxAttempts {
+        for attempt in 1...maxAttempts {
             do {
                 deviceInfo = try await device.version()
-                if deviceInfo.contains("app version") || deviceInfo.contains("undefined") {
+                // A device that is not ready reports the version "undefined".
+                if deviceInfo.contains("app version") && !deviceInfo.contains("undefined") {
                     deviceLocked = false
+                    break
                 }
+                logger.warning("The device is not ready.")
+            } catch let error as CancellationError {
+                throw error
             } catch {
-                logger.warning("Device check failed: \(error). Retrying in 10 seconds...")
-                attempts += 1
-                try await Task.sleep(for: .seconds(10))
+                logger.warning("Device check failed: \(error).")
+            }
+            if attempt < maxAttempts {
+                logger.warning("Retrying in \(retryDelay)...")
+                try await Task.sleep(for: retryDelay)
             }
         }
         
@@ -122,10 +143,10 @@ public struct CardanoHWCLI: BinaryInterfaceable {
         let deviceType: HardwareWalletType
         if deviceInfo.contains("Ledger") {
             deviceType = .ledger
-            try await validateLedgerVersion(from: deviceInfo)
+            try validateAppVersion(in: deviceInfo, minimum: Self.minLedgerCardanoApp)
         } else if deviceInfo.contains("Trezor") {
             deviceType = .trezor
-            try await validateTrezorVersion(from: deviceInfo)
+            try validateAppVersion(in: deviceInfo, minimum: Self.minTrezorCardanoApp)
         } else {
             throw SwiftCardanoUtilsError.deviceError("Only Ledger and Trezor Hardware Wallets are supported")
         }
@@ -140,37 +161,27 @@ public struct CardanoHWCLI: BinaryInterfaceable {
         return deviceType
     }
     
-    /// Validate Ledger device version
-    private func validateLedgerVersion(from deviceInfo: String) async throws {
-        // Extract version from device info
-        let components = deviceInfo.split(separator: " ")
-        guard let versionString = components.last else {
-            throw SwiftCardanoUtilsError.deviceError("Could not extract Ledger app version from device info")
+    /// Check the version of the Cardano app on the device
+    private func validateAppVersion(in deviceInfo: String, minimum: String) throws {
+        guard let match = deviceInfo.firstMatch(of: /version\s+v?(\d+(?:\.\d+)+)/),
+              let version = ToolVersion(String(match.1)),
+              let minimumVersion = ToolVersion(minimum) else {
+            throw SwiftCardanoUtilsError.deviceError("Could not read the Cardano app version from: \(deviceInfo)")
         }
-        
-        logger
-            .info(
-                "Ledger Cardano app version: \(versionString), minimum required: \(Self.minLedgerCardanoApp)"
-            )
-    }
-    
-    /// Validate Trezor device version
-    private func validateTrezorVersion(from deviceInfo: String) async throws {
-        // Extract version from device info
-        let components = deviceInfo.split(separator: " ")
-        guard let versionString = components.last else {
-            throw SwiftCardanoUtilsError.deviceError("Could not extract Trezor firmware version from device info")
+        logger.info("Cardano app version: \(match.1), minimum required: \(minimum)")
+        if version < minimumVersion {
+            throw SwiftCardanoUtilsError.unsupportedVersion(String(match.1), minimum)
         }
-        
-        logger
-            .info(
-                "Trezor firmware version: \(versionString), minimum required: \(Self.minTrezorCardanoApp)"
-            )
     }
     
     /// Autocorrect transaction body file for hardware wallet compatibility
     public func autocorrectTxBodyFile(txBodyFile: String) async throws {
         let outputFile = txBodyFile + "-corrected"
+        
+        // A file left over from an earlier run must not pass for the new output
+        if FileManager.default.fileExists(atPath: outputFile) {
+            try FileManager.default.removeItem(atPath: outputFile)
+        }
         
         // Transform transaction to canonical order for hardware wallets
         let args = [
@@ -181,9 +192,18 @@ public struct CardanoHWCLI: BinaryInterfaceable {
         
         _ = try await runCommand(args)
         
-        // Replace original file with corrected version
-        try FileManager.default.removeItem(atPath: txBodyFile)
-        try FileManager.default.moveItem(atPath: outputFile, toPath: txBodyFile)
+        // The original stays in place unless there is a corrected version to replace it
+        guard let size = try? FileManager.default.attributesOfItem(atPath: outputFile)[.size] as? Int, size > 0 else {
+            throw SwiftCardanoUtilsError.invalidOutput("\(Self.binaryName) wrote no corrected transaction to: \(outputFile)")
+        }
+        // Not FileManager.replaceItemAt, which fails on Linux
+        try FilePath(outputFile).withPlatformString { source in
+            try FilePath(txBodyFile).withPlatformString { target in
+                guard rename(source, target) == 0 else {
+                    throw SwiftCardanoUtilsError.invalidOutput("Could not replace \(txBodyFile): \(Errno(rawValue: errno))")
+                }
+            }
+        }
         
         logger.info("Transaction body file autocorrected for hardware wallet compatibility")
     }

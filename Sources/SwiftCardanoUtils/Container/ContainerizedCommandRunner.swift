@@ -75,7 +75,7 @@ public struct ContainerizedCommandRunner: CommandRunning {
         self.config = config
         self.mode = mode
         self.logger = logger
-        self.inner = inner ?? CommandRunner(logger: logger)
+        self.inner = inner ?? HostCommandRunner.make(logger: logger)
     }
 
     // MARK: - CommandRunning
@@ -94,38 +94,70 @@ public struct ContainerizedCommandRunner: CommandRunning {
             }
         }
         logger.debug(
-            "ContainerizedCommandRunner [\(mode)] → \(transformed.joined(separator: " "))"
+            "ContainerizedCommandRunner [\(mode)] → \(SecretArguments.redacted(transformed).joined(separator: " "))"
         )
         // The host workingDirectory has no meaning inside a container.
         // The container's working directory is expressed via ContainerConfig.workingDir
         // and included as --workdir in the generated arguments.
         return inner.run(
             arguments: transformed,
-            environment: environment,
+            environment: runtimeEnvironment(adding: environment),
             workingDirectory: nil
         )
     }
     
+    /// Runs a command in the container and returns its standard output.
+    ///
+    /// - Throws: ``SwiftCardanoUtilsError`` if the command fails or its output is not UTF-8, and
+    ///   `CancellationError` if the task was cancelled.
     public func runCommand(_ arguments: [String]) async throws -> String {
-        do {
-            return try await self.run(
-                arguments: arguments,
-                environment: Environment.getEnv()
-            ).concatenatedString()
-        } catch CommandError.terminated(let status, let stderr, let command) {
-            throw SwiftCardanoUtilsError
-                .commandFailed(
-                    command,
-                    "The command terminated with the code \(status). \n\(stderr)"
-                )
-        } catch {
-            throw SwiftCardanoUtilsError
-                .commandFailed(
-                    arguments,
-                    "\(error)"
-                )
+        let output = try await output(
+            of: arguments,
+            environment: Environment.getEnv(),
+            workingDirectory: nil
+        )
+        if let failure = output.failure { throw failure }
+        return output.standardOutput
+    }
+
+    // MARK: - Runtime Environment
+
+    /// Variables that the container runtime itself reads, such as the address of its daemon.
+    private static let runtimeVariables: Set<String> = [
+        "PATH", "HOME", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK",
+        "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH",
+        "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_API_VERSION", "DOCKER_DEFAULT_PLATFORM",
+        "CONTAINER_DEFAULT_PLATFORM",
+    ]
+
+    /// The environment for the runtime's process: `environment`, the variables the runtime needs
+    /// to find its daemon, and the values of the container's own variables.
+    ///
+    /// ``runArguments(for:)`` names each container variable and leaves its value out, because
+    /// arguments are visible in the process list. The runtime takes the values from here.
+    public func runtimeEnvironment(adding environment: [String: String] = [:]) -> [String: String] {
+        var result = Environment.all()
+            .filter { Self.runtimeVariables.contains($0.key) }
+            .merging(environment) { $1 }
+        for (name, value) in (config.environment ?? []).compactMap(Self.hiddenVariable) {
+            result[name] = value
         }
-        
+        return result
+    }
+
+    /// The name and value of a `KEY=VALUE` entry that is passed through the environment.
+    ///
+    /// An entry that would change a variable of the runtime itself is not: it has to stay an
+    /// argument.
+    private static func hiddenVariable(_ entry: String) -> (name: String, value: String)? {
+        guard let separator = entry.firstIndex(of: "=") else { return nil }
+        let name = String(entry[..<separator])
+        guard !name.isEmpty, !runtimeVariables.contains(name) else { return nil }
+        return (name, String(entry[entry.index(after: separator)...]))
+    }
+
+    private var environmentArguments: [String] {
+        (config.environment ?? []).flatMap { ["--env", Self.hiddenVariable($0)?.name ?? $0] }
     }
 
     // MARK: - Argument Transformation
@@ -137,7 +169,7 @@ public struct ContainerizedCommandRunner: CommandRunning {
         }
     }
 
-    /// `<runtime> exec [--workdir <dir>] [--user <user>] [--env K=V ...] <containerName> <original...>`
+    /// `<runtime> exec [--workdir <dir>] [--user <user>] [--env K ...] <containerName> <original...>`
     private func buildExecArguments(original: [String]) throws -> [String] {
         guard let containerName = config.containerName else {
             throw SwiftCardanoUtilsError.configurationMissing(
@@ -153,9 +185,7 @@ public struct ContainerizedCommandRunner: CommandRunning {
         if let user = config.user {
             args += ["--user", user]
         }
-        for envVar in config.environment ?? [] {
-            args += ["--env", envVar]
-        }
+        args += environmentArguments
 
         args.append(containerName)
         args += original
@@ -178,9 +208,7 @@ public struct ContainerizedCommandRunner: CommandRunning {
         for vol in config.volumes ?? [] {
             args += ["--volume", vol]
         }
-        for envVar in config.environment ?? [] {
-            args += ["--env", envVar]
-        }
+        args += environmentArguments
         for port in config.ports ?? [] {
             args += ["--publish", port]
         }
@@ -212,6 +240,9 @@ public struct ContainerizedCommandRunner: CommandRunning {
     /// without spawning a process.  The first element is the runtime executable name
     /// (e.g. `"docker"`); use it as the executable and pass the rest as `arguments`.
     ///
+    /// Start the process with ``runtimeEnvironment(adding:)``, which holds the values of the
+    /// container's environment variables.
+    ///
     /// Only valid when this instance was created with `.run` mode.
     public func runArguments(for original: [String]) -> [String] {
         buildRunArguments(original: original)
@@ -232,6 +263,6 @@ public struct ContainerizedCommandRunner: CommandRunning {
     ) -> any CommandRunning {
         if let injected { return injected }
         if let container { return ContainerizedCommandRunner(config: container, mode: mode, logger: logger) }
-        return CommandRunner(logger: logger)
+        return HostCommandRunner.make(logger: logger)
     }
 }

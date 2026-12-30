@@ -53,7 +53,7 @@ public struct ProtocolState: Codable, Sendable {
         let rawCounters = try container.decode([String: UInt64].self, forKey: .oCertCounters)
         var counters: [PoolOperator: UInt64] = [:]
         for (hexKey, value) in rawCounters {
-            let poolOperator = try PoolOperator(from: hexKey.hexStringToData)
+            let poolOperator = try PoolOperator(from: hashBytes(hexKey, length: 28, "pool id"))
             counters[poolOperator] = value
         }
         oCertCounters = counters

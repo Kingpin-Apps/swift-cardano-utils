@@ -527,15 +527,15 @@ struct MithrilCLICommands {
     }
     
     static func cardanoDbDownload(_ config: Config) -> [String] {
-        ["cardano-db", "download", "--aggregator-endpoint", config.mithril!.aggregatorEndpoint!, "latest"]
+        ["cardano-db", "download", "--aggregator-endpoint", config.mithril!.aggregatorEndpoint!, "--genesis-verification-key", config.mithril!.genesisVerificationKey!, "latest"]
     }
     
     static func cardanoDbDownloadWithAncillary(_ config: Config) -> [String] {
-        ["cardano-db", "download", "--aggregator-endpoint", config.mithril!.aggregatorEndpoint!, "--download-dir", config.mithril!.downloadDir!.string, "--include-ancillary", "--ancillary-verification-key", config.mithril!.ancillaryVerificationKey!, "latest"]
+        ["cardano-db", "download", "--aggregator-endpoint", config.mithril!.aggregatorEndpoint!, "--download-dir", config.mithril!.downloadDir!.string, "--include-ancillary", "--ancillary-verification-key", config.mithril!.ancillaryVerificationKey!, "--genesis-verification-key", config.mithril!.genesisVerificationKey!, "latest"]
     }
     
     static func cardanoDbDownloadWithAncillaryNoDir(_ config: Config) -> [String] {
-        ["cardano-db", "download", "--aggregator-endpoint", config.mithril!.aggregatorEndpoint!, "--include-ancillary", "--ancillary-verification-key", config.mithril!.ancillaryVerificationKey!, "latest"]
+        ["cardano-db", "download", "--aggregator-endpoint", config.mithril!.aggregatorEndpoint!, "--include-ancillary", "--ancillary-verification-key", config.mithril!.ancillaryVerificationKey!, "--genesis-verification-key", config.mithril!.genesisVerificationKey!, "latest"]
     }
     
     static func mithrilStakeDistributionList(_ config: Config) -> [String] {
@@ -543,7 +543,7 @@ struct MithrilCLICommands {
     }
     
     static func mithrilStakeDistributionDownload(_ config: Config, hash: String) -> [String] {
-        ["mithril-stake-distribution", "download", "--aggregator-endpoint", config.mithril!.aggregatorEndpoint!, hash]
+        ["mithril-stake-distribution", "download", "--aggregator-endpoint", config.mithril!.aggregatorEndpoint!, "--genesis-verification-key", config.mithril!.genesisVerificationKey!, hash]
     }
     
     static func cardanoTransactionSnapshotList(_ config: Config) -> [String] {
@@ -551,7 +551,7 @@ struct MithrilCLICommands {
     }
     
     static func cardanoTransactionCertify(_ config: Config, txHash: String) -> [String] {
-        ["cardano-transaction", "certify", "--aggregator-endpoint", config.mithril!.aggregatorEndpoint!, "--transaction-hash", txHash]
+        ["cardano-transaction", "certify", "--aggregator-endpoint", config.mithril!.aggregatorEndpoint!, "--transaction-hash", txHash, "--genesis-verification-key", config.mithril!.genesisVerificationKey!]
     }
     
     static func cardanoStakeDistributionList(_ config: Config) -> [String] {

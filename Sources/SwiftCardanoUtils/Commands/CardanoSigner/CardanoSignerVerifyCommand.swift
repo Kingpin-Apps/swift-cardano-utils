@@ -7,9 +7,7 @@ extension CardanoSigner {
     public struct VerifyCommandImpl: CommandProtocol {
         var baseCLI: any BinaryInterfaceable
         
-        var baseCommand: [String] {
-            ["verify"]
-        }
+        var baseCommand: [String] { [] }
         
         init(baseCLI: any BinaryInterfaceable) {
             self.baseCLI = baseCLI
@@ -29,8 +27,8 @@ extension CardanoSigner {
         ///  - disableSafeMode: Disable safe-mode for JSON-LD canonization (for CIP-100)
         ///  - outputFormat: Output format (json, json-extended)
         ///  - outFile: Path to output file
-        ///  - Returns: true/false verification result
-        ///  - Throws: SwiftCardanoUtilsError
+        ///  - Returns: Whether the signature is valid
+        ///  - Throws: SwiftCardanoUtilsError if it could not be checked
         ///  - Note: For CIP-8 and CIP-30, either dataHex, data, or dataFile can be provided if the data is not embedded in the COSE_Sign1 structure. For CIP-88, exactly one of dataHex, data, or dataFile must be provided. For CIP-100, either data or dataFile must be provided.
         public func callAsFunction(
             mode: CipSignMode,
@@ -107,7 +105,8 @@ extension CardanoSigner {
         ///   - includeMaps: Include COSE maps in JSON-extended output
         ///   - outputFormat: Output format (json, json-extended)
         ///   - outFile: Path to output file
-        /// - Returns: true/false verification result
+        /// - Returns: Whether the signature is valid
+        /// - Throws: SwiftCardanoUtilsError if it could not be checked
         public func cip8(
             coseSign1: String,
             coseKey: String,
@@ -171,7 +170,8 @@ extension CardanoSigner {
         ///   - includeMaps: Include COSE maps in JSON-extended output
         ///   - outputFormat: Output format (json, json-extended)
         ///   - outFile: Path to output file
-        /// - Returns: true/false verification result
+        /// - Returns: Whether the signature is valid
+        /// - Throws: SwiftCardanoUtilsError if it could not be checked
         public func cip88(
             data: String? = nil,
             dataFile: FilePath? = nil,
@@ -194,11 +194,11 @@ extension CardanoSigner {
             
             // Add data parameter
             if let jsonData = data {
-                args.append(contentsOf: ["--data", jsonData])
+                args.append("--data=\(jsonData)")
             } else if let file = dataFile {
-                args.append(contentsOf: ["--data-file", file.string])
+                args.append("--data-file=\(file.string)")
             } else if let hex = dataHex {
-                args.append(contentsOf: ["--data-hex", hex])
+                args.append("--data-hex=\(hex)")
             }
             
             // Add optional flags
@@ -218,15 +218,10 @@ extension CardanoSigner {
             
             // Add output file if specified
             if let file = outFile {
-                args.append(contentsOf: ["--out-file", file.string])
+                args.append("--out-file=\(file.string)")
             }
             
-            do {
-                let output = try await executeCommand("verify", arguments: args)
-                return output.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
-            } catch {
-                return false
-            }
+            return try await result(of: args, outFile: outFile)
         }
         
         /// Verify signatures in CIP-100/108/119/136 governance JSON-LD metadata
@@ -236,7 +231,8 @@ extension CardanoSigner {
         ///   - disableSafeMode: Disable safe-mode for JSON-LD canonization
         ///   - outputFormat: Output format (json, json-extended)
         ///   - outFile: Path to output file
-        /// - Returns: true/false verification result
+        /// - Returns: Whether the signature is valid
+        /// - Throws: SwiftCardanoUtilsError if it could not be checked
         public func cip100(
             data: String? = nil,
             dataFile: FilePath? = nil,
@@ -256,9 +252,9 @@ extension CardanoSigner {
             
             // Add data parameter
             if let jsonldData = data {
-                args.append(contentsOf: ["--data", jsonldData])
+                args.append("--data=\(jsonldData)")
             } else if let file = dataFile {
-                args.append(contentsOf: ["--data-file", file.string])
+                args.append("--data-file=\(file.string)")
             }
             
             // Add optional flags
@@ -278,18 +274,47 @@ extension CardanoSigner {
             
             // Add output file if specified
             if let file = outFile {
-                args.append(contentsOf: ["--out-file", file.string])
+                args.append("--out-file=\(file.string)")
             }
             
-            do {
-                let output = try await executeCommand("verify", arguments: args)
-                return output.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
-            } catch {
-                return false
-            }
+            return try await result(of: args, outFile: outFile)
         }
         
         // MARK: - Helper Methods
+        
+        /// Runs a verification and reads its result.
+        ///
+        /// cardano-signer exits with 0 for a valid signature and with 1 both for an invalid one and
+        /// for an error, so the output has to tell these two apart.
+        private func result(of arguments: [String], outFile: FilePath?) async throws -> Bool {
+            let output = try await baseCLI.commandOutput(["verify"] + arguments)
+            let isValid = output.exitCode == 0
+            
+            guard isValid || output.exitCode == 1 else {
+                throw output.failure ?? Self.unclear(output)
+            }
+            if Self.verdict(in: output.standardOutput) == isValid {
+                return isValid
+            }
+            // With an output file nothing is printed, except for an error.
+            if outFile != nil, output.standardOutput.isEmpty, isValid || output.standardError.isEmpty {
+                return isValid
+            }
+            throw output.failure ?? Self.unclear(output)
+        }
+        
+        private static func unclear(_ output: CommandOutput) -> SwiftCardanoUtilsError {
+            .invalidOutput("Could not read a verification result from: \(output.standardOutput)")
+        }
+        
+        /// The result in text (`true`) or JSON (`{ "result": "true" }`) output, or `nil` if there
+        /// is none.
+        private static func verdict(in output: String) -> Bool? {
+            struct Report: Decodable { let result: String }
+            let report = try? JSONDecoder().decode(Report.self, from: Data(output.utf8))
+            let text = report?.result ?? output.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Bool(text.lowercased())
+        }
         
         /// Helper method for CIP-8/CIP-30 verification with common parameters
         private func cipVerify(
@@ -308,21 +333,21 @@ extension CardanoSigner {
             var args = [mode.rawValue]
             
             // Add COSE parameters
-            args.append(contentsOf: ["--cose-sign1", coseSign1])
-            args.append(contentsOf: ["--cose-key", coseKey])
+            args.append("--cose-sign1=\(coseSign1)")
+            args.append("--cose-key=\(coseKey)")
             
             // Add optional data parameter (all are optional for CIP verify)
             if let hex = dataHex {
-                args.append(contentsOf: ["--data-hex", hex])
+                args.append("--data-hex=\(hex)")
             } else if let text = dataText {
-                args.append(contentsOf: ["--data", text])
+                args.append("--data=\(text)")
             } else if let file = dataFile {
-                args.append(contentsOf: ["--data-file", file.string])
+                args.append("--data-file=\(file.string)")
             }
             
             // Add optional address
             if let addr = address {
-                args.append(contentsOf: ["--address", addr])
+                args.append("--address=\(addr)")
             }
             
             // Add optional flags
@@ -346,15 +371,10 @@ extension CardanoSigner {
             
             // Add output file if specified
             if let file = outFile {
-                args.append(contentsOf: ["--out-file", file.string])
+                args.append("--out-file=\(file.string)")
             }
             
-            do {
-                let output = try await executeCommand("verify", arguments: args)
-                return output.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
-            } catch {
-                return false
-            }
+            return try await result(of: args, outFile: outFile)
         }
     }
 }

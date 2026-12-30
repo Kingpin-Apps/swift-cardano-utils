@@ -7,9 +7,7 @@ extension CardanoSigner {
     public struct CanonizeCommandImpl: CommandProtocol {
         var baseCLI: any BinaryInterfaceable
         
-        var baseCommand: [String] {
-            ["canonize"]
-        }
+        var baseCommand: [String] { [] }
         
         init(baseCLI: any BinaryInterfaceable) {
             self.baseCLI = baseCLI
@@ -45,9 +43,9 @@ extension CardanoSigner {
             
             // Add data parameter
             if let text = data {
-                args.append(contentsOf: ["--data", text])
+                args.append("--data=\(text)")
             } else if let file = dataFile {
-                args.append(contentsOf: ["--data-file", file.string])
+                args.append("--data-file=\(file.string)")
             }
             
             // Add disable safe mode flag
@@ -67,11 +65,11 @@ extension CardanoSigner {
             
             // Add output files if specified
             if let canonized = outCanonized {
-                args.append(contentsOf: ["--out-canonized", canonized.string])
+                args.append("--out-canonized=\(canonized.string)")
             }
             
             if let file = outFile {
-                args.append(contentsOf: ["--out-file", file.string])
+                args.append("--out-file=\(file.string)")
             }
             
             return try await executeCommand("canonize", arguments: args)

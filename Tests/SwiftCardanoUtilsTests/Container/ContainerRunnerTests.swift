@@ -17,6 +17,8 @@ private final class CapturingCommandRunner: CommandRunning, @unchecked Sendable 
     private(set) var capturedArguments: [String] = []
     /// The most-recently-captured working directory.
     private(set) var capturedWorkingDirectory: AbsolutePath? = nil
+    /// The most-recently-captured environment.
+    private(set) var capturedEnvironment: [String: String] = [:]
 
     func run(
         arguments: [String],
@@ -25,6 +27,7 @@ private final class CapturingCommandRunner: CommandRunning, @unchecked Sendable 
     ) -> AsyncThrowingStream<CommandEvent, any Error> {
         capturedArguments = arguments
         capturedWorkingDirectory = workingDirectory
+        capturedEnvironment = environment
         return AsyncThrowingStream { $0.finish() }
     }
 }
@@ -217,8 +220,9 @@ struct ContainerRunnerTests {
         let envIndices = args.indices.filter { args[$0] == "--env" }
         #expect(envIndices.count == 2)
         let envValues = envIndices.map { args[$0 + 1] }
-        #expect(envValues.contains("FOO=bar"))
-        #expect(envValues.contains("BAZ=qux"))
+        #expect(envValues == ["FOO", "BAZ"])
+        #expect(capturing.capturedEnvironment["FOO"] == "bar")
+        #expect(capturing.capturedEnvironment["BAZ"] == "qux")
     }
 
     @Test("Exec mode preserves original args after container name")
@@ -361,8 +365,25 @@ struct ContainerRunnerTests {
         let envIndices = args.indices.filter { args[$0] == "--env" }
         #expect(envIndices.count == 2)
         let envValues = envIndices.map { args[$0 + 1] }
-        #expect(envValues.contains("NETWORK=mainnet"))
-        #expect(envValues.contains("PORT=3001"))
+        #expect(envValues == ["NETWORK", "PORT"])
+        #expect(capturing.capturedEnvironment["NETWORK"] == "mainnet")
+        #expect(capturing.capturedEnvironment["PORT"] == "3001")
+    }
+
+    @Test("A container variable that the runtime reads itself stays an argument")
+    func testRuntimeVariableStaysAnArgument() async throws {
+        let capturing = CapturingCommandRunner()
+        let config = makeDockerRunConfig(environment: ["HOME=/data", "TOKEN=a=b", "INHERITED"])
+        let runner = makeRunner(config: config, mode: .run, capturing: capturing)
+
+        for try await _ in runner.run(arguments: [], environment: [:], workingDirectory: nil) {}
+
+        let args = capturing.capturedArguments
+        let envValues = args.indices.filter { args[$0] == "--env" }.map { args[$0 + 1] }
+        #expect(envValues == ["HOME=/data", "TOKEN", "INHERITED"])
+        #expect(capturing.capturedEnvironment["TOKEN"] == "a=b")
+        #expect(capturing.capturedEnvironment["HOME"] != "/data")
+        #expect(capturing.capturedEnvironment["PATH"] != nil)
     }
 
     @Test("Run mode includes --publish for each port mapping")
@@ -647,7 +668,7 @@ struct ContainerRunnerTests {
             logger: logger
         )
 
-        #expect(resolved is CommandRunner)
+        #expect(!(resolved is ContainerizedCommandRunner))
     }
 
     @Test("resolve() injected runner takes priority over container config")

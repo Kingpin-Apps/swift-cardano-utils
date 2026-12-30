@@ -102,7 +102,7 @@ extension CardanoHWCLI {
                 args.append(contentsOf: ["--derivation-type", derivationType.rawValue])
             }
             
-            return try await executeCommand("key-gen", arguments: args)
+            return try await executeCommand("show", arguments: args)
         }
     }
     

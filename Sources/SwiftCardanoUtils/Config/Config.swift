@@ -35,16 +35,21 @@ public struct Config: Codable, Sendable {
         self.mithril = try MithrilConfig(config: config)
     }
     
+    /// The configuration found in the environment. A section that cannot be built is `nil`.
+    ///
+    /// - Throws: ``SwiftCardanoUtilsError/unsupportedNetwork(_:)`` if `NETWORK` is set to an
+    ///   unknown network.
     public static func `default`() throws -> Config {
         return Config(
-            cardano: try? CardanoConfig.default(),
+            cardano: try CardanoConfig.default(),
             ogmios: try? OgmiosConfig.default(),
             kupo: try? KupoConfig.default(),
             mithril: try? MithrilConfig.default()
         )
     }
     
-    /// Save the JSON representation to a file.
+    /// Save the JSON representation to a new file that only the current user can read, because
+    /// a container's environment can hold secrets.
     /// - Parameter path: The file path.
     public func save(to path: FilePath) throws {
         if FileManager.default.fileExists(atPath: path.string) {
@@ -52,7 +57,19 @@ public struct Config: Codable, Sendable {
         }
         
         let data = try JSONEncoder().encode(self)
-        try data.write(to: URL(fileURLWithPath: path.string), options: .atomic)
+        // The permissions are set as the file is created, so it is never readable by others.
+        let file = try FileDescriptor.open(
+            path,
+            .writeOnly,
+            options: [.create, .exclusiveCreate],
+            permissions: .ownerReadWrite
+        )
+        do {
+            try file.closeAfter { _ = try file.writeAll(data) }
+        } catch {
+            try? FileManager.default.removeItem(atPath: path.string)
+            throw error
+        }
     }
     
     public static func load(path: FilePath) async throws -> Config {

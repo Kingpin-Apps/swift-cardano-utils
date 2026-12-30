@@ -109,6 +109,8 @@ let fileSignature = try await signer.sign(
 
 ### Signature Verification
 
+Verification returns `false` only when `cardano-signer` reports an invalid signature. It throws when the signature could not be checked.
+
 ```swift
 // Verify a signature
 let isValid = try await signer.verify(
@@ -233,11 +235,13 @@ let stakeKeys = try await signer.keygen(
 // Generate keys from mnemonic
 let mnemonicKeys = try await signer.keygen(
     path: "1852'/1815'/0'/0/0",
-    mnemonics: "word1 word2 word3 ... word24",
+    mnemonics: .words("word1 word2 word3 ... word24"),
     outputFormat: .json,
     outFile: "keys.json"
 )
 ```
+
+> Warning: `cardano-signer` accepts mnemonics, passphrases and secret keys only as arguments. While the command runs, every user of the machine can see them in the process list, also with `.file`, whose words are read and passed on. They are replaced by `<redacted>` in errors and logs. On a shared machine, pass keys as key files and derive keys from mnemonics in process instead.
 
 ### CIP-36 Voting Keys
 

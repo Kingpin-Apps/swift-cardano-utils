@@ -273,7 +273,7 @@ do {
 ### Common Issues
 
 1. **Network Errors** - Ensure the aggregator endpoint is reachable
-2. **Verification Failures** - Check genesis and ancillary verification keys
+2. **Verification Failures** - Check genesis and ancillary verification keys. The configured genesis key is passed to every command that checks a certificate chain; without one, set `GENESIS_VERIFICATION_KEY`
 3. **Disk Space** - Ensure sufficient space for snapshot download
 4. **Permissions** - Verify write access to download directory
 

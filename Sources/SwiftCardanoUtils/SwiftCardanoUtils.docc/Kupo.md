@@ -56,7 +56,7 @@ let container = ContainerConfig(
     imageName: "cardanosolutions/kupo:v2.10",
     containerName: "kupo",
     volumes: ["/data:/db", "/ipc:/ipc"],
-    ports: ["1442:1442"],
+    ports: ["127.0.0.1:1442:1442"],
     restart: "unless-stopped",
     detach: true
 )

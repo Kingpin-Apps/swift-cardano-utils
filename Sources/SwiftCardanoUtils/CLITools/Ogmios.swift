@@ -20,6 +20,9 @@ public struct Ogmios: BinaryRunnable {
     
     public let commandRunner: any CommandRunning
     
+    /// The container of this tool's own configuration section, not that of the node.
+    public var container: ContainerConfig? { ogmiosConfig.container }
+
     public init(
         configuration: Config,
         logger: Logging.Logger? = nil,
@@ -27,13 +30,13 @@ public struct Ogmios: BinaryRunnable {
     ) async throws {
         guard let cardanoConfig = configuration.cardano else {
             throw SwiftCardanoUtilsError.configurationMissing(
-                "Cardano configuration missing: \(configuration)"
+                "Cardano configuration missing"
             )
         }
         
         guard let ogmiosConfig = configuration.ogmios else {
             throw SwiftCardanoUtilsError.configurationMissing(
-                "Ogmios configuration missing: \(configuration)"
+                "Ogmios configuration missing"
             )
         }
         
@@ -51,7 +54,7 @@ public struct Ogmios: BinaryRunnable {
             guard let binaryPath = ogmiosConfig.binary else {
                 throw SwiftCardanoUtilsError.valueError("Ogmios binary path is required")
             }
-            self.binaryPath = binaryPath
+            self.binaryPath = try Self.resolveBinary(binaryPath)
             try Self.checkBinary(binary: self.binaryPath)
         }
 
@@ -132,11 +135,14 @@ public struct Ogmios: BinaryRunnable {
     public func version() async throws -> String {
         let output = try await runCommand(["--version"])
         // Handle output like v6.13.0 (4e93e254)
-        let versionString = output
-            .split(separator: " ")
-            .first!
+        guard let versionString = output
+            .split(whereSeparator: \.isWhitespace)
+            .first?
             .split(separator: "v")
-            .last ?? ""
+            .last
+        else {
+            throw SwiftCardanoUtilsError.invalidOutput("Could not parse version from: \(output)")
+        }
         return String(versionString)
     }
 }

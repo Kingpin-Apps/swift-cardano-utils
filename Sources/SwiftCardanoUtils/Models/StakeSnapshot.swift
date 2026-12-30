@@ -42,7 +42,7 @@ public struct StakeSnapshot: Codable, Sendable {
         let rawPools = try container.decode([String: PoolStakeSnapshot].self, forKey: .pools)
         var pools: [PoolOperator: PoolStakeSnapshot] = [:]
         for (hexKey, snapshot) in rawPools {
-            let poolOperator = try PoolOperator(from: hexKey.hexStringToData)
+            let poolOperator = try PoolOperator(from: hashBytes(hexKey, length: 28, "pool id"))
             pools[poolOperator] = snapshot
         }
         self.pools = pools

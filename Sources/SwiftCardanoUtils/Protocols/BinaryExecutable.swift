@@ -27,48 +27,32 @@ extension BinaryExecutable {
             return FilePath(executablePath.pathString)
         }
         
-        let command: String
-        let arguments: [String]
-        
-        #if os(Windows)
-        command = "C:\\Windows\\System32\\where.exe"
-        arguments = [Self.binaryName]
-        #else
-        command = "/usr/bin/which"
-        arguments = [Self.binaryName]
-        #endif
-        
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: command)
-        process.arguments = arguments
-        process.currentDirectoryURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        
-        let outputPipe = Pipe()
-        let errorPipe = Pipe()
-        
-        process.standardOutput = outputPipe
-        process.standardError = errorPipe
-        process.environment = ProcessInfo.processInfo.environment
-        
         do {
-            try process.run()
-            process.waitUntilExit()
-            
-            if process.terminationStatus == 0 {
-                let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
-                if let outputString = String(data: outputData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !outputString.isEmpty {
-                    return FilePath(outputString)
-                } else {
-                    throw SwiftCardanoUtilsError.binaryNotFound(Self.binaryName)
-                }
-            } else {
-                let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-                let errorMessage = String(data: errorData, encoding: .utf8) ?? "Unknown error"
-                throw SwiftCardanoUtilsError.commandFailed([Self.binaryName], "Failed to run command: \(errorMessage)")
+            guard let path = try ExecutableLookup.path(of: Self.binaryName) else {
+                throw SwiftCardanoUtilsError.binaryNotFound(Self.binaryName)
             }
+            return FilePath(path)
         } catch {
             throw SwiftCardanoUtilsError.commandFailed([Self.binaryName], "Failed to run command: \(error.localizedDescription)")
         }
+    }
+    
+    /// The absolute path of a configured binary, so that the file that is checked is the file
+    /// that runs.
+    ///
+    /// A bare name such as `cardano-cli` is looked up in `PATH`. A relative path is taken from
+    /// the current directory.
+    static func resolveBinary(_ binary: FilePath) throws -> FilePath {
+        if binary.isAbsolute { return binary }
+        if binary.string.contains("/") {
+            return FilePath(FileManager.default.currentDirectoryPath)
+                .pushing(binary)
+                .lexicallyNormalized()
+        }
+        guard let path = try ExecutableLookup.path(of: binary.string) else {
+            throw SwiftCardanoUtilsError.binaryNotFound("\(Self.binaryName) binary not found in PATH: \(binary.string)")
+        }
+        return FilePath(path)
     }
     
     /// Create working directory if it doesn't exist
@@ -96,15 +80,77 @@ extension BinaryExecutable {
     /// Check if the node version is compatible with minimum requirements
     public func checkVersion() async throws {        
         let currentVersion = try await version()
-        logger.debug("CardanoCLI version: \(currentVersion)")
+        logger.debug("\(Self.binaryName) version: \(currentVersion)")
         logger.debug("Minimum required version: \(Self.mininumSupportedVersion)")
         
-        // Simple version comparison (could be enhanced with proper semantic versioning)
-        if currentVersion.compare(Self.mininumSupportedVersion, options: .numeric) == .orderedAscending {
+        guard let current = ToolVersion(currentVersion),
+              let minimum = ToolVersion(Self.mininumSupportedVersion) else {
+            throw SwiftCardanoUtilsError.invalidOutput(
+                "Could not read a \(Self.binaryName) version from: \(currentVersion)"
+            )
+        }
+        if current < minimum {
             logger.warning("Unsupported \(Self.binaryName) version.")
             logger.warning("Current version: \(currentVersion)")
             logger.warning("Minimum supported version: \(Self.mininumSupportedVersion)")
             throw SwiftCardanoUtilsError.unsupportedVersion(currentVersion, Self.mininumSupportedVersion)
         }
+    }
+}
+
+// MARK: - Tool Version
+
+/// The numbers of a dotted version such as `10.8.0.0`.
+struct ToolVersion: Comparable {
+    private let numbers: [Int]
+
+    /// Reads the version that `text` starts with, or returns `nil` when it starts with none.
+    /// A suffix such as `-rc1` is not compared.
+    init?(_ text: String) {
+        guard let match = text.firstMatch(of: /^\s*(\d+(?:\.\d+)+)/) else { return nil }
+        let numbers = match.1.split(separator: ".").map { Int($0) }
+        guard !numbers.contains(nil) else { return nil }
+        self.numbers = numbers.compactMap { $0 }
+    }
+
+    private func number(_ index: Int) -> Int { index < numbers.count ? numbers[index] : 0 }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { !(lhs < rhs) && !(rhs < lhs) }
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        for index in 0..<max(lhs.numbers.count, rhs.numbers.count)
+        where lhs.number(index) != rhs.number(index) {
+            return lhs.number(index) < rhs.number(index)
+        }
+        return false
+    }
+}
+
+// MARK: - Executable Lookup
+
+enum ExecutableLookup {
+    /// The path of the executable named `name` in `PATH`, or `nil` when there is none.
+    static func path(of name: String) throws -> String? {
+        let process = Process()
+        #if os(Windows)
+        process.executableURL = URL(fileURLWithPath: "C:\\Windows\\System32\\where.exe")
+        #else
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/which")
+        #endif
+        process.arguments = [name]
+        process.environment = Environment.all()
+
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        try process.runWithSignals()
+
+        // Read before waiting: a full pipe would block the child for ever.
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+
+        let path = String(decoding: data, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return process.terminationStatus == 0 && !path.isEmpty ? path : nil
     }
 }

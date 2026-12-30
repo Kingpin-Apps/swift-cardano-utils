@@ -35,10 +35,17 @@ public struct PoolStateCredential: Codable, Sendable {
 /// - cardano-cli 11.0+: `"spsAccountId": { "keyHash": "<hex>" }` — flat, no network.
 /// - older CLIs: `"spsRewardAccount": { "credential": { "keyHash": "<hex>" }, "network": "Testnet" }`.
 ///
+/// A pool may also be paid to a script: `scriptHash` then takes the place of `keyHash`.
+///
 /// When the JSON omits the network (the 11.0+ shape) it is taken from the value
 /// threaded in via `decoder.userInfo[.poolStateNetwork]`, defaulting to `"Testnet"`.
 public struct PoolStateRewardAccount: Codable, Sendable {
+    /// The hash of the stake key, or an empty string when the account belongs to a script.
     public let keyHash: String
+
+    /// The hash of the script, or `nil` when the account belongs to a key.
+    public let scriptHash: String?
+
     public let network: String
 
     /// Backward-compatible accessor for the legacy nested `credential` shape.
@@ -46,16 +53,26 @@ public struct PoolStateRewardAccount: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case keyHash
+        case scriptHash
         case credential
         case network
     }
 
     private enum CredentialKeys: String, CodingKey {
         case keyHash
+        case scriptHash
     }
 
     public init(keyHash: String, network: String) {
         self.keyHash = keyHash
+        self.scriptHash = nil
+        self.network = network
+    }
+
+    /// Creates the reward account of a script.
+    public init(scriptHash: String, network: String) {
+        self.keyHash = ""
+        self.scriptHash = scriptHash
         self.network = network
     }
 
@@ -65,10 +82,15 @@ public struct PoolStateRewardAccount: Codable, Sendable {
         if let keyHash = try container.decodeIfPresent(String.self, forKey: .keyHash) {
             // cardano-cli 11.0+ flat shape: { "keyHash": "<hex>" }
             self.keyHash = keyHash
+            self.scriptHash = nil
+        } else if let scriptHash = try container.decodeIfPresent(String.self, forKey: .scriptHash) {
+            self.keyHash = ""
+            self.scriptHash = scriptHash
         } else {
             // Legacy nested shape: { "credential": { "keyHash": "<hex>" }, ... }
             let credential = try container.nestedContainer(keyedBy: CredentialKeys.self, forKey: .credential)
-            self.keyHash = try credential.decode(String.self, forKey: .keyHash)
+            self.scriptHash = try credential.decodeIfPresent(String.self, forKey: .scriptHash)
+            self.keyHash = scriptHash == nil ? try credential.decode(String.self, forKey: .keyHash) : ""
         }
 
         if let network = try container.decodeIfPresent(String.self, forKey: .network) {
@@ -80,7 +102,11 @@ public struct PoolStateRewardAccount: Codable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(keyHash, forKey: .keyHash)
+        if let scriptHash {
+            try container.encode(scriptHash, forKey: .scriptHash)
+        } else {
+            try container.encode(keyHash, forKey: .keyHash)
+        }
         try container.encode(network, forKey: .network)
     }
 }
@@ -269,24 +295,30 @@ extension PoolStateParams {
     ///
     /// - Parameter poolOperator: The pool operator that owns these parameters.
     /// - Returns: A ``PoolParams`` instance populated from this CLI response.
-    /// - Throws: If any field value is malformed (e.g. invalid URL, invalid hex).
+    /// - Throws: If any field value is malformed (e.g. invalid URL, IP address or hex, or a hash of
+    ///   the wrong length).
     public func toPoolParams(poolOperator: PoolOperator, strict: Bool = false, session: URLSession = .shared) async throws -> PoolParams {
 
         // VRF key hash
-        let vrfKeyHash = VrfKeyHash(payload: vrf.hexStringToData)
+        let vrfKeyHash = VrfKeyHash(payload: try hashBytes(vrf, length: 32, "VRF key hash"))
 
         // Margin: the exact fraction of the decimal cardano-cli wrote
         let unitInterval = try marginToUnitInterval(margin)
 
-        // Reward account: prepend the Cardano network header byte to the 28-byte key hash.
-        // Key-based stake addresses use 0xE0 (Testnet) or 0xE1 (Mainnet).
-        let networkByte: UInt8 = rewardAccount.network.lowercased() == "mainnet" ? 0xE1 : 0xE0
+        // Reward account: prepend the header byte to the 28-byte credential hash. Stake
+        // addresses use 0xE0 for a key and 0xF0 for a script, plus 1 on mainnet.
+        let credentialByte: UInt8 = rewardAccount.scriptHash == nil ? 0xE0 : 0xF0
+        let networkByte: UInt8 = rewardAccount.network.lowercased() == "mainnet" ? 1 : 0
         let rewardAccountHash = RewardAccountHash(
-            payload: Data([networkByte]) + rewardAccount.keyHash.hexStringToData
+            payload: Data([credentialByte | networkByte]) + (try hashBytes(
+                rewardAccount.scriptHash ?? rewardAccount.keyHash, length: 28, "reward account hash"
+            ))
         )
 
         // Pool owners
-        let ownerHashes = owners.map { VerificationKeyHash(payload: $0.hexStringToData) }
+        let ownerHashes = try owners.map {
+            VerificationKeyHash(payload: try hashBytes($0, length: 28, "pool owner"))
+        }
         let poolOwners = ListOrOrderedSet<VerificationKeyHash>.list(ownerHashes)
 
         // Relays
@@ -295,8 +327,8 @@ extension PoolStateParams {
             case .singleHostAddress(let ipv4String, let ipv6String, let port):
                 return .singleHostAddr(SingleHostAddr(
                     port: port,
-                    ipv4: ipv4String.flatMap { IPv4Address($0) },
-                    ipv6: ipv6String.flatMap { IPv6Address($0) }
+                    ipv4: try ipv4String.map { try relayAddress($0, IPv4Address.init(_:)) },
+                    ipv6: try ipv6String.map { try relayAddress($0, IPv6Address.init(_:)) }
                 ))
             case .singleHostName(let dnsName, let port):
                 return .singleHostName(try SingleHostName(port: port, dnsName: dnsName))
@@ -310,7 +342,7 @@ extension PoolStateParams {
         let poolMetadata: PoolMetadata?
         if let meta = metadata {
             let metaUrl = try Url(meta.url)
-            let metaHash = PoolMetadataHash(payload: meta.hash.hexStringToData)
+            let metaHash = PoolMetadataHash(payload: try hashBytes(meta.hash, length: 32, "pool metadata hash"))
             if strict {
                 // Download the off-chain document and verify its hash; any failure
                 // (unreachable URL or hash mismatch) is fatal.
@@ -354,6 +386,16 @@ extension PoolStateParams {
             poolMetadata: poolMetadata
         )
     }
+}
+
+/// The IP address of a relay.
+///
+/// - Throws: When `text` is not an address.
+private func relayAddress<Address>(_ text: String, _ parse: (String) -> Address?) throws -> Address {
+    guard let address = parse(text) else {
+        throw SwiftCardanoUtilsError.valueError("Invalid relay IP address: \(text)")
+    }
+    return address
 }
 
 /// Converts a margin to the ``UnitInterval`` of the decimal it was read from.
@@ -405,7 +447,7 @@ public struct PoolState: Codable, Sendable {
         let raw = try [String: PoolStateEntry](from: decoder)
         var pools: [PoolOperator: PoolStateEntry] = [:]
         for (hexKey, entry) in raw {
-            let poolOperator = try PoolOperator(from: hexKey.hexStringToData)
+            let poolOperator = try PoolOperator(from: hashBytes(hexKey, length: 28, "pool id"))
             pools[poolOperator] = entry
         }
         self.pools = pools

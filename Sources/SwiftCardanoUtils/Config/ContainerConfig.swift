@@ -42,11 +42,18 @@ public struct ContainerConfig: Codable, Sendable {
     // MARK: - Environment
 
     /// Environment variables in `"KEY=VALUE"` format.
+    ///
+    /// The values are passed in the environment of the container runtime, not in its arguments,
+    /// so they do not show in the process list. The exceptions are variables that the runtime
+    /// itself reads, such as `PATH`, `HOME` and `DOCKER_HOST`.
     public var environment: [String]?
 
     // MARK: - Networking
 
-    /// Port mappings in `"hostPort:containerPort[/proto]"` format.
+    /// Port mappings in `"[hostAddress:]hostPort:containerPort[/proto]"` format.
+    ///
+    /// Without a host address the port is open on every network interface of the host. Use
+    /// `"127.0.0.1:1337:1337"` to keep it on this machine.
     public var ports: [String]?
 
     /// Docker network to attach the container to (e.g. `"host"`, `"bridge"`).
@@ -169,7 +176,7 @@ public struct ContainerConfig: Codable, Sendable {
 
     // MARK: - CodingKeys
 
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case runtime
         case imageName      = "image_name"
         case containerName  = "container_name"
@@ -249,12 +256,24 @@ public struct ContainerConfig: Codable, Sendable {
     // MARK: - Convenience Factory
 
     /// Returns a `ContainerConfig` initialised from `config` under `namespace`, or `nil`
-    /// if `<namespace>.image_name` is absent (i.e. no container section is configured).
+    /// if no container section is configured.
+    ///
+    /// A section that has other keys but no `<namespace>.image_name` throws: without it the tool
+    /// would run on the host although a container was asked for.
     ///
     /// Use this instead of a manual sentinel-key check in service config `init(config:)`.
     public static func tryInit(config: ConfigReader, namespace: String) throws -> ContainerConfig? {
         let imageKey = ConfigKey("\(namespace).\(CodingKeys.imageName.rawValue)")
-        guard config.string(forKey: imageKey) != nil else { return nil }
+        guard config.string(forKey: imageKey) != nil else {
+            // `image` is not a key of this section, but an easy slip for `image_name`.
+            let keys = CodingKeys.allCases.map(\.rawValue) + ["image", "imageName", "name"]
+            if let key = keys.first(where: { config.hasValue(forKey: ConfigKey("\(namespace).\($0)")) }) {
+                throw SwiftCardanoUtilsError.configurationMissing(
+                    "\(namespace).image_name is required, because \(namespace).\(key) is set"
+                )
+            }
+            return nil
+        }
         return try ContainerConfig(config: config, namespace: namespace)
     }
 }

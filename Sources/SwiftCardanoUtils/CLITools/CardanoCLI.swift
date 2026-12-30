@@ -29,7 +29,7 @@ public struct CardanoCLI: BinaryInterfaceable {
     ) async throws {
         guard let cardanoConfig = configuration.cardano else {
             throw SwiftCardanoUtilsError.configurationMissing(
-                "Cardano configuration missing: \(configuration)"
+                "Cardano configuration missing"
             )
         }
         
@@ -70,7 +70,7 @@ public struct CardanoCLI: BinaryInterfaceable {
             guard let cliPath = cardanoConfig.cli else {
                 throw SwiftCardanoUtilsError.binaryNotFound("cardano-cli path not configured")
             }
-            self.binaryPath = cliPath
+            self.binaryPath = try Self.resolveBinary(cliPath)
             try Self.checkBinary(binary: self.binaryPath)
         }
 
@@ -103,11 +103,6 @@ public struct CardanoCLI: BinaryInterfaceable {
             )
         }
         
-        // Setup node socket environment variable
-        if let socket = cardanoConfig.socket {
-            Environment.set(.cardanoNodeSocketPath, value: socket.string)
-        }
-        
         // Check the CLI version compatibility on initialization
         try await checkVersion()
     }
@@ -117,11 +112,11 @@ public struct CardanoCLI: BinaryInterfaceable {
     /// Get the cardano-cli version
     public func version() async throws -> String {
         let output = try await runCommand(["--version"])
-        let components = output.components(separatedBy: " ")
+        let components = output.split(whereSeparator: \.isWhitespace)
         guard components.count >= 2 else {
             throw SwiftCardanoUtilsError.invalidOutput("Could not parse version from: \(output)")
         }
-        return components[1]
+        return String(components[1])
     }
     
     /// Get the help text
@@ -143,19 +138,23 @@ public struct CardanoCLI: BinaryInterfaceable {
         do {
             let chainTip = try await query.tip()
             
-            // Convert string syncProgress to Double (already in percentage format)
-            guard let syncProgress = chainTip.syncProgress,
-                  let syncProgressDouble = Double(syncProgress) else {
-                throw SwiftCardanoUtilsError
-                    .invalidOutput(
-                        "Could not parse syncProgress as Double: \(String(describing: chainTip.syncProgress))"
-                    )
-            }
-            return syncProgressDouble
+            return try Self.syncProgress(of: chainTip)
+        } catch let error as CancellationError {
+            throw error
         } catch {
             logger.warning("Unable to check sync progress. Node may not be online yet. \(error)")
             return 0.0
         }
+    }
+    
+    /// The sync progress of a chain tip, in percent.
+    private static func syncProgress(of chainTip: ChainTip) throws -> Double {
+        guard let text = chainTip.syncProgress, let progress = Double(text), progress.isFinite else {
+            throw SwiftCardanoUtilsError.invalidOutput(
+                "Could not parse syncProgress as Double: \(String(describing: chainTip.syncProgress))"
+            )
+        }
+        return progress
     }
     
     /// Get the current era from the node
@@ -163,13 +162,7 @@ public struct CardanoCLI: BinaryInterfaceable {
         do {
             let chainTip = try await query.tip()
             
-            guard let syncProgress = chainTip.syncProgress,
-                  let syncProgressDouble = Double(syncProgress) else {
-                throw SwiftCardanoUtilsError
-                    .invalidOutput(
-                        "Could not parse syncProgress as Double: \(String(describing: chainTip.syncProgress))"
-                    )
-            }
+            let syncProgressDouble = try Self.syncProgress(of: chainTip)
             
             guard let era = chainTip.era else {
                 throw SwiftCardanoUtilsError
@@ -183,6 +176,8 @@ public struct CardanoCLI: BinaryInterfaceable {
             }
             
             return Era(rawValue: era.lowercased())
+        } catch let error as CancellationError {
+            throw error
         } catch {
             logger.info("Unable to check era. Node may not be fully synced. \(error)")
             return nil
@@ -194,13 +189,7 @@ public struct CardanoCLI: BinaryInterfaceable {
         do {
             let chainTip = try await query.tip()
             
-            guard let syncProgress = chainTip.syncProgress,
-                  let syncProgressDouble = Double(syncProgress) else {
-                throw SwiftCardanoUtilsError
-                    .invalidOutput(
-                        "Could not parse syncProgress as Double: \(String(describing: chainTip.syncProgress))"
-                    )
-            }
+            let syncProgressDouble = try Self.syncProgress(of: chainTip)
             
             if syncProgressDouble < 100.0 {
                 throw SwiftCardanoUtilsError.nodeNotSynced(syncProgressDouble)
@@ -215,6 +204,8 @@ public struct CardanoCLI: BinaryInterfaceable {
             
             return epoch
         } catch let error as SwiftCardanoUtilsError {
+            throw error
+        } catch let error as CancellationError {
             throw error
         } catch {
             throw SwiftCardanoUtilsError.invalidOutput("Could not get epoch from node: \(error)")
@@ -249,8 +240,10 @@ public struct CardanoCLI: BinaryInterfaceable {
         
         let currentTime = Date()
         let timeDiff = currentTime.timeIntervalSince(startDate)
-        guard timeDiff >= 0, epochLength > 0,
-              let currentEpoch = UInt32(exactly: UInt64(timeDiff) / epochLength)
+        // The epoch length is a number of slots, which are not always one second long.
+        let epochSeconds = Double(epochLength) * NSDecimalNumber(decimal: shelleyGenesis.slotLength).doubleValue
+        guard timeDiff >= 0, epochSeconds > 0,
+              let currentEpoch = UInt32(exactly: (timeDiff / epochSeconds).rounded(.down))
         else {
             throw SwiftCardanoUtilsError.invalidOutput("Could not calculate epoch from genesis")
         }
@@ -262,13 +255,7 @@ public struct CardanoCLI: BinaryInterfaceable {
     public func getTip() async throws -> SlotNumber {
         let chainTip = try await query.tip()
         
-        guard let syncProgress = chainTip.syncProgress,
-              let syncProgressDouble = Double(syncProgress) else {
-            throw SwiftCardanoUtilsError
-                .invalidOutput(
-                    "Could not parse syncProgress as Double: \(String(describing: chainTip.syncProgress))"
-                )
-        }
+        let syncProgressDouble = try Self.syncProgress(of: chainTip)
         
         if syncProgressDouble < 100.0 {
             logger.info("Node not fully synced!")
@@ -285,11 +272,25 @@ public struct CardanoCLI: BinaryInterfaceable {
     }
     
     /// Calculate the current TTL (Time To Live) for transactions
+    ///
+    /// - Throws: ``SwiftCardanoUtilsError/valueError(_:)`` if the configured TTL buffer is
+    ///   negative or the sum is not a slot number
     public func getCurrentTTL() async throws -> SlotNumber {
-        return try await getTip() + SlotNumber(cardanoConfig.ttlBuffer)
+        guard let buffer = SlotNumber(exactly: cardanoConfig.ttlBuffer) else {
+            throw SwiftCardanoUtilsError.valueError("The TTL buffer must not be negative: \(cardanoConfig.ttlBuffer)")
+        }
+        let tip = try await getTip()
+        let (ttl, overflow) = tip.addingReportingOverflow(buffer)
+        guard !overflow else {
+            throw SwiftCardanoUtilsError.valueError("The TTL for the tip \(tip) is too large")
+        }
+        return ttl
     }
     
-    /// Get protocol parameters from the Cardano node or offline file
+    /// Get the current protocol parameters from the Cardano node
+    ///
+    /// - Parameter paramsFile: Where to also write the parameters as JSON. A file that is there
+    ///   is overwritten.
     public func getProtocolParameters(paramsFile: FilePath? = nil) async throws -> ProtocolParameters {
         let outFile: String
         if paramsFile != nil {
@@ -600,26 +601,32 @@ public struct CardanoCLI: BinaryInterfaceable {
             let parentDir = txFile.removingLastComponent()
             let signedTxFile = parentDir.appending("\(txName!.string).signed")
             
-            // Sign the transaction
+            // Sign the transaction. `transaction.sign` adds the network.
             var args = ["--tx-body-file", txFile.string]
             args.append(contentsOf: signingKeyArgs)
-            args.append(contentsOf: cardanoConfig.network.arguments)
             args.append(contentsOf: ["--out-file", signedTxFile.string])
             
             _ = try await transaction.sign(arguments: args)
             
             logger.debug("Transaction signed: \(signedTxFile.string)")
             return signedTxFile
+        } catch let error as CancellationError {
+            throw error
         } catch {
             throw SwiftCardanoUtilsError.commandFailed(["transaction", "sign"], "Unable to sign transaction: \(error)")
         }
     }
     
     /// Submit a transaction to the blockchain
+    ///
+    /// - Throws: `CancellationError` if the task was cancelled. The node may have accepted the
+    ///   transaction by then, so look for it on chain before you build a new one.
     public func submitTransaction(signedTxFile: FilePath, cleanup: Bool = false) async throws -> String {
         // Submit the transaction
         do {
             _ = try await transaction.submit(arguments: ["--tx-file", signedTxFile.string])
+        } catch let error as CancellationError {
+            throw error
         } catch {
             throw SwiftCardanoUtilsError.commandFailed(["transaction", "submit"], "Unable to submit transaction: \(error)")
         }
@@ -628,6 +635,8 @@ public struct CardanoCLI: BinaryInterfaceable {
         let txId: String
         do {
             txId = try await transaction.txId(arguments: ["--tx-file", signedTxFile.string])
+        } catch let error as CancellationError {
+            throw error
         } catch {
             throw SwiftCardanoUtilsError.commandFailed(["transaction", "txid"], "Unable to get transaction id: \(error)")
         }

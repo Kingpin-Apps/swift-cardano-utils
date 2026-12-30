@@ -26,7 +26,7 @@ extension CardanoHWCLI {
         ///   - paymentAddress: Address to receive voting rewards
         ///   - nonce: Current slot number
         ///   - metadataCborOutFile: Output file path for metadata CBOR
-        ///   - network: Network type (mainnet or testnet)
+        ///   - network: Network of the registration (defaults to the configured network)
         ///   - votingPurpose: Optional voting purpose
         ///   - paymentAddressSigningKeyHwsFile: Optional payment address hardware wallet signing file
         ///   - derivationType: Optional derivation type (defaults to ICARUS_TREZOR)
@@ -40,7 +40,7 @@ extension CardanoHWCLI {
             paymentAddress: String,
             nonce: UInt64,
             metadataCborOutFile: FilePath,
-            network: Network = .mainnet,
+            network: Network? = nil,
             votingPurpose: String? = nil,
             paymentAddressSigningKeyHwsFile: FilePath? = nil,
             derivationType: DerivationType? = nil
@@ -57,7 +57,7 @@ extension CardanoHWCLI {
             var args: [String] = []
             
             // Add network parameters
-            args.append(contentsOf: network.arguments)
+            args.append(contentsOf: network?.arguments ?? networkArgs)
             
             // Add vote public keys and weights
             for (index, votePublicKey) in votePublicKeys.enumerated() {

@@ -27,6 +27,6 @@ public struct MithrilStakeDistributionCommandImpl: MithrilCommandProtocol {
     ///   - artifactHash: The artifact hash to download
     ///   - arguments: Additional arguments
     public func download(artifactHash: String, arguments: [String] = []) async throws -> String {
-        return try await executeCommand("download", arguments: [artifactHash] + arguments)
+        return try await executeCommand("download", arguments: genesisVerificationKeyArgs + [try positional(artifactHash, "artifact hash")] + arguments)
     }
 }

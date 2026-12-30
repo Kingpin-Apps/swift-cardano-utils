@@ -94,13 +94,14 @@ struct BinaryExecutableTests {
     
     @Test("checkWorkingDirectory creates nested directories")
     func testCheckWorkingDirectoryCreatesNestedDirectories() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
+        let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("BinaryExecutableTests-nested-\(UUID().uuidString)")
+        let tempDir = root
             .appendingPathComponent("deep")
             .appendingPathComponent("nested")
         
         defer {
-            try? FileManager.default.removeItem(at: tempDir.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent())
+            try? FileManager.default.removeItem(at: root)
         }
         
         // Ensure nested directory doesn't exist

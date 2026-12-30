@@ -7,9 +7,7 @@ extension CardanoSigner {
     public struct KeyGenCommandImpl: CommandProtocol {
         var baseCLI: any BinaryInterfaceable
         
-        var baseCommand: [String] {
-            ["keygen"]
-        }
+        var baseCommand: [String] { [] }
         
         init(baseCLI: any BinaryInterfaceable) {
             self.baseCLI = baseCLI
@@ -18,7 +16,7 @@ extension CardanoSigner {
         /// Generate Cardano ed25519/ed25519-extended keys with comprehensive parameter support
         /// - Parameters:
         ///   - path: Derivation path string or predefined path type
-        ///   - mnemonics: Mnemonic words or file path containing mnemonics  
+        ///   - mnemonics: Mnemonic words, or a file with the words separated by spaces or new lines
         ///   - passphrase: Optional passphrase for hardware wallet derivation
         ///   - derivationMethod: Derivation method (ledger, trezor, byron, yoroi, exodus, etc.)
         ///   - address: Optional Byron address for auto-derivation-path discovery in Byron mode
@@ -34,6 +32,11 @@ extension CardanoSigner {
         ///   - outMnemonics: Path to output mnemonics file
         ///   - outAddr: Path to output address file
         /// - Returns: Generated key output
+        /// - Throws: ``SwiftCardanoUtilsError`` if the mnemonics file cannot be read or the command
+        ///   fails. The mnemonics and the passphrase are hidden in the error.
+        /// - Important: cardano-signer takes the mnemonics and the passphrase only as command line
+        ///   arguments. All users of the machine can read them in the process list while the
+        ///   command runs, also when the mnemonics come from a file.
         public func callAsFunction(
             path: String? = nil,
             mnemonics: MnemonicInput? = nil,
@@ -56,22 +59,22 @@ extension CardanoSigner {
             
             // Add optional derivation path
             if let keyPath = path {
-                args.append(contentsOf: ["--path", keyPath])
+                args.append("--path=\(keyPath)")
             }
             
             // Add optional mnemonics
             if let mnemonicInput = mnemonics {
                 switch mnemonicInput {
                     case .words(let words):
-                        args.append(contentsOf: ["--mnemonics", words])
+                        args.append("--mnemonics=\(words)")
                     case .file(let filePath):
-                        args.append(contentsOf: ["--mnemonics", filePath.string])
+                        args.append("--mnemonics=\(try Self.words(in: filePath))")
                 }
             }
             
             // Add optional passphrase
             if let phrase = passphrase {
-                args.append(contentsOf: ["--passphrase", phrase])
+                args.append("--passphrase=\(phrase)")
             }
             
             // Add derivation method flags
@@ -94,7 +97,7 @@ extension CardanoSigner {
             
             // Add optional Byron address for auto-discovery
             if let byronAddr = address {
-                args.append(contentsOf: ["--address", byronAddr])
+                args.append("--address=\(byronAddr)")
             }
             
             // Add CIP-36 flag
@@ -129,32 +132,42 @@ extension CardanoSigner {
             
             // Add output files if specified
             if let file = outFile {
-                args.append(contentsOf: ["--out-file", file.string])
+                args.append("--out-file=\(file.string)")
             }
             
             if let skey = outSkey {
-                args.append(contentsOf: ["--out-skey", skey.string])
+                args.append("--out-skey=\(skey.string)")
             }
             
             if let vkey = outVkey {
-                args.append(contentsOf: ["--out-vkey", vkey.string])
+                args.append("--out-vkey=\(vkey.string)")
             }
             
             if let id = outId {
-                args.append(contentsOf: ["--out-id", id.string])
+                args.append("--out-id=\(id.string)")
             }
             
             if let mnemonicsFile = outMnemonics {
-                args.append(contentsOf: ["--out-mnemonics", mnemonicsFile.string])
+                args.append("--out-mnemonics=\(mnemonicsFile.string)")
             }
             
             if let addr = outAddr {
-                args.append(contentsOf: ["--out-addr", addr.string])
+                args.append("--out-addr=\(addr.string)")
             }
             
             return try await executeCommand("keygen", arguments: args)
         }
         
-    
+        /// The mnemonic words in a text file, with one space between them.
+        private static func words(in file: FilePath) throws -> String {
+            guard let data = FileManager.default.contents(atPath: file.string) else {
+                throw SwiftCardanoUtilsError.fileNotFound(file.string)
+            }
+            let words = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isWhitespace)
+            guard !words.isEmpty else {
+                throw SwiftCardanoUtilsError.invalidParameters("The mnemonics file is empty: \(file.string)")
+            }
+            return words.joined(separator: " ")
+        }
     }
 }

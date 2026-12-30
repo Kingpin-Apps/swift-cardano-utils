@@ -91,7 +91,7 @@ let container = ContainerConfig(
     imageName: "cardanosolutions/ogmios:v6.13",
     containerName: "ogmios",
     volumes: ["/ipc:/ipc"],
-    ports: ["1337:1337"],
+    ports: ["127.0.0.1:1337:1337"],
     restart: "unless-stopped",
     detach: true
 )
@@ -111,7 +111,7 @@ let container = ContainerConfig(
     imageName: "cardanosolutions/kupo:v2.10",
     containerName: "kupo",
     volumes: ["/data:/db", "/ipc:/ipc"],
-    ports: ["1442:1442"],
+    ports: ["127.0.0.1:1442:1442"],
     restart: "unless-stopped",
     detach: true
 )
@@ -122,6 +122,10 @@ let kupoConfig = KupoConfig(
     container: container
 )
 ```
+
+Ogmios and Kupo have no authentication, so they listen on `127.0.0.1` by default. In a container they must listen on `0.0.0.0` to be reachable at all; publish the port on `127.0.0.1` to keep it on this machine.
+
+Values in `environment` are handed to the container runtime through its own environment, so they do not show in the process list. Variables that the runtime reads itself, such as `HOME` or `DOCKER_HOST`, are the exception.
 
 ## Exec-Mode Tools (One-Shot)
 
@@ -216,7 +220,7 @@ The `container` block can be nested inside any service config key. All keys use 
       "runtime": "docker",
       "image_name": "cardanosolutions/ogmios:v6.13",
       "container_name": "ogmios",
-      "ports": ["1337:1337"],
+      "ports": ["127.0.0.1:1337:1337"],
       "detach": true
     }
   },
@@ -228,7 +232,7 @@ The `container` block can be nested inside any service config key. All keys use 
       "image_name": "cardanosolutions/kupo:v2.10",
       "container_name": "kupo",
       "volumes": ["/data:/db", "/ipc:/ipc"],
-      "ports": ["1442:1442"],
+      "ports": ["127.0.0.1:1442:1442"],
       "detach": true
     }
   }
