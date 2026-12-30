@@ -1,3 +1,9 @@
+## 0.6.0 (2026-12-30)
+
+### Fix
+
+- refuse unknown networks, hide secrets and stop child processes reliably
+
 ## 0.5.14 (2026-12-28)
 
 ### Fix
