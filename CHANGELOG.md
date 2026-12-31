@@ -1,3 +1,9 @@
+## 0.6.2 (2026-12-31)
+
+### Fix
+
+- **run**: pass on only the first stop to a running service
+
 ## 0.6.1 (2026-12-31)
 
 ### Fix
