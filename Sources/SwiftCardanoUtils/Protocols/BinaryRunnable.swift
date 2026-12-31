@@ -16,21 +16,20 @@ extension BinaryRunnable {
 
     /// Start the binary process with the given arguments.
     ///
-    /// **Non-container mode** uses the `Command` library runner with `runWithSignalForwarding`,
-    /// which cancels the child via `SIGTERM` on Ctrl+C.
+    /// Returns when the process has ended. `SIGINT` and `SIGTERM` are passed on to the process, and
+    /// a cancelled task sends it `SIGINT`. `start` then still waits for the end of the shutdown,
+    /// so that the app does not leave a process behind.
     ///
-    /// **Container mode** uses `Foundation.Process` directly so that we hold the
-    /// `processIdentifier` and can forward `SIGINT` (not `SIGTERM`) to the runtime.
-    /// The runtime then proxies `SIGINT` to the container's PID 1 via `--sig-proxy=true`
-    /// and waits for the container to exit before terminating itself.  Swift waits for
-    /// the `terminationHandler` to fire, so the app only exits after the container has
-    /// fully shut down.
+    /// In container mode the process is the runtime (`docker run`), which passes the signal on to
+    /// PID 1 of the container (`--sig-proxy=true`), and ends after the container.
     ///
-    /// In both modes a cancelled task stops the process and `start` then returns. The signal
-    /// handlers of the host app are put back when the last running process has ended.
+    /// The signal handlers of the host app are put back when the last running process has ended.
+    ///
+    /// - Note: A custom `commandRunner` starts the process itself. A stop then only cancels the
+    ///   stream of the runner, and `start` returns without waiting for the process.
     ///
     /// - Parameter arguments: Array of command line arguments
-    /// - Throws: SwiftCardanoUtilsError if the command fails, which includes a container that
+    /// - Throws: SwiftCardanoUtilsError if the command fails, which includes a process that
     ///   ends with a non-zero exit code without being asked to stop
     public func start(_ arguments: [String] = []) async throws -> Void {
 
@@ -38,7 +37,7 @@ extension BinaryRunnable {
             // ── Container mode ──────────────────────────────────────────────────────
             // Build a foreground (non-detached) ContainerizedCommandRunner just to
             // get the fully assembled argument array, then hand it to
-            // startContainerProcess which uses Foundation.Process directly.
+            // startProcess, which holds the process identifier.
             var foregroundConfig = container
             foregroundConfig.detach = false
 
@@ -48,13 +47,22 @@ extension BinaryRunnable {
                 logger: self.logger
             )
 
-            try await startContainerProcess(
-                runtimeArgs: containerRunner.runArguments(for: containerCommandPrefix + arguments),
+            try await startProcess(
+                containerRunner.runArguments(for: containerCommandPrefix + arguments),
                 environment: containerRunner.runtimeEnvironment(adding: commandEnvironment)
             )
 
-        } else {
+        } else if HostCommandRunner.isHostRunner(commandRunner) {
             // ── Binary mode ──────────────────────────────────────────────────────────
+            try await startProcess(
+                [binaryPath.string] + arguments,
+                environment: commandEnvironment,
+                workingDirectory: workingDirectory.string,
+                collectsErrors: true
+            )
+
+        } else {
+            // ── Custom runner ────────────────────────────────────────────────────────
             let fullCommand = [binaryPath.string] + arguments
             let output = commandRunner.run(
                 arguments: fullCommand,
@@ -63,12 +71,15 @@ extension BinaryRunnable {
             )
 
             do {
-                if showOutput {
-                    logger.info("Starting process with output shown...")
-                    try await runWithSignalForwarding { try await output.pipedStream().awaitCompletion() }
-                } else {
-                    logger.info("Starting process with output hidden...")
-                    try await runWithSignalForwarding { try await output.awaitCompletion() }
+                let showOutput = self.showOutput
+                try await runWithSignalForwarding {
+                    // Not `pipedStream()`, which does not cancel the stream that it reads.
+                    for try await event in output where showOutput {
+                        switch event {
+                        case .standardOutput(let bytes): FileHandle.standardOutput.write(Data(bytes))
+                        case .standardError(let bytes): FileHandle.standardError.write(Data(bytes))
+                        }
+                    }
                 }
             } catch {
                 logger.error("Process failed: \(error)")
@@ -77,41 +88,45 @@ extension BinaryRunnable {
         }
     }
 
-    // MARK: - Container mode process runner
+    // MARK: - Process runner
 
-    /// Spawns the container runtime (`docker run` / `container run`) via
-    /// `Foundation.Process`, then:
+    /// Runs a program, or a container runtime (`docker run` / `container run`), to its end.
     ///
-    /// - Intercepts `SIGINT` and forwards it as `kill(pid, SIGINT)` so the runtime's
-    ///   `--sig-proxy=true` can pass it to the container's PID 1 for a graceful shutdown.
-    /// - Intercepts `SIGTERM` and forwards it as `kill(pid, SIGTERM)`.
-    /// - Connects stdout/stderr directly to the terminal (or `/dev/null` when
-    ///   `showOutput` is `false`) so that the runtime sees the correct file-descriptor
-    ///   types and can proxy signals properly.
-    /// - Waits via `terminationHandler` (without blocking the cooperative thread pool)
-    ///   until the runtime process exits — which happens only after the container has
-    ///   stopped — so the Swift process does not exit while the container is still running.
-    private func startContainerProcess(
-        runtimeArgs: [String],
-        environment: [String: String]
+    /// Uses `Foundation.Process` and not the runner of the `Command` library, whose stream ends at
+    /// once when it is cancelled, while the process still runs.
+    ///
+    /// The output goes directly to the terminal, or to `/dev/null` when `showOutput` is `false`, so
+    /// that a container runtime sees the file-descriptor types that it needs to proxy signals.
+    ///
+    /// - Parameter collectsErrors: Whether to read the standard error for the message of a failure.
+    private func startProcess(
+        _ command: [String],
+        environment: [String: String],
+        workingDirectory: String? = nil,
+        collectsErrors: Bool = false
     ) async throws {
-        guard let executableName = runtimeArgs.first else {
-            throw SwiftCardanoUtilsError.commandFailed(
-                runtimeArgs, "Empty container runtime argument list"
-            )
+        guard let executableName = command.first else {
+            throw SwiftCardanoUtilsError.commandFailed(command, "The command is empty")
         }
         try Task.checkCancellation()
 
-        // Resolve the runtime executable (e.g. /usr/local/bin/docker).
         let execURL = try resolveExecutableURL(executableName)
 
         let process = Process()
         process.executableURL = execURL
-        process.arguments    = Array(runtimeArgs.dropFirst())
+        process.arguments    = Array(command.dropFirst())
         process.standardInput  = FileHandle.standardInput
         process.standardOutput = showOutput ? FileHandle.standardOutput : FileHandle.nullDevice
-        process.standardError  = showOutput ? FileHandle.standardError  : FileHandle.nullDevice
         process.environment    = environment
+        if let workingDirectory {
+            process.currentDirectoryURL = URL(fileURLWithPath: workingDirectory)
+        }
+        let errors = collectsErrors ? ErrorOutput(isShown: showOutput) : nil
+        if let errors {
+            process.standardError = errors.pipe
+        } else {
+            process.standardError = showOutput ? FileHandle.standardError : FileHandle.nullDevice
+        }
 
         // Suppress default signal disposition so Swift doesn't die on Ctrl+C.
         let child = ChildProcess()
@@ -132,8 +147,9 @@ extension BinaryRunnable {
                     do {
                         try process.runWithSignals()
                         child.started(process.processIdentifier)
+                        errors?.startReading()
                         logger.info(
-                            "\(Self.binaryName): container process started (pid \(process.processIdentifier))"
+                            "\(Self.binaryName): process started (pid \(process.processIdentifier))"
                         )
                     } catch {
                         // The process did not start, so terminationHandler never fires.
@@ -146,18 +162,23 @@ extension BinaryRunnable {
             }
         } catch {
             throw SwiftCardanoUtilsError.commandFailed(
-                runtimeArgs, "Failed to start container process: \(error.localizedDescription)"
+                command, "Failed to start the process: \(error.localizedDescription)"
             )
         }
 
         // A process that was asked to stop may report the signal as its exit code.
         guard exitCode == 0 || child.isStopRequested else {
+            let reason = process.terminationReason == .uncaughtSignal
+                ? "The process was ended by the signal \(exitCode)."
+                : "The process ended with the code \(exitCode)."
+            let message = errors?.text() ?? ""
+            logger.error("\(Self.binaryName): \(reason)")
             throw SwiftCardanoUtilsError.commandFailed(
-                runtimeArgs, "The container process ended with the code \(exitCode)."
+                command, message.isEmpty ? reason : "\(reason)\n\(message)"
             )
         }
         logger.info(
-            "\(Self.binaryName): container process exited\(child.isStopRequested ? " (signal forwarded)" : "")"
+            "\(Self.binaryName): process exited\(child.isStopRequested ? " (signal forwarded)" : "")"
         )
     }
 
@@ -174,14 +195,12 @@ extension BinaryRunnable {
         return URL(fileURLWithPath: path)
     }
 
-    // MARK: - Non-container signal forwarding
+    // MARK: - Signal forwarding for a custom runner
 
     /// Runs an async throwing closure while intercepting SIGINT and SIGTERM.
     ///
-    /// When either signal arrives the inner Task is cancelled.  The `Command`
-    /// runner's `onTermination(.cancelled)` handler then calls
-    /// `process.terminate()`, sending SIGTERM to the child process so it can
-    /// perform a graceful shutdown rather than being orphaned.
+    /// When either signal arrives the inner task is cancelled, and with it the stream of the runner,
+    /// which should then stop its process.
     private func runWithSignalForwarding(
         _ body: @escaping @Sendable () async throws -> Void
     ) async throws {
@@ -199,7 +218,7 @@ extension BinaryRunnable {
             do {
                 try await task.value
             } catch is CancellationError {
-                logger.info("\(Self.binaryName): shutdown signal received, child process terminating gracefully")
+                logger.info("\(Self.binaryName): shutdown signal received, asked the runner to stop the process")
             }
         } onCancel: {
             // Also forward structured cancellation (e.g. parent task cancelled).
@@ -244,6 +263,40 @@ private final class ChildProcess: Sendable {
             $0.stopSignal = signal
             if let pid = $0.pid { _ = kill(pid, signal) }
         }
+    }
+}
+
+// MARK: - Error Output
+
+/// Reads the standard error of a process, shows it if asked to, and keeps the end of it.
+private final class ErrorOutput: Sendable {
+    let pipe = Pipe()
+    private let isShown: Bool
+    private let bytes = Mutex(Data())
+    private let hasEnded = DispatchSemaphore(value: 0)
+
+    init(isShown: Bool) {
+        self.isShown = isShown
+    }
+
+    /// Reads in a thread of its own, because the reports of a `readabilityHandler` can be lost on Linux.
+    func startReading() {
+        Thread.detachNewThread { [self] in
+            let handle = pipe.fileHandleForReading
+            while case let data = handle.availableData, !data.isEmpty {
+                if isShown { FileHandle.standardError.write(data) }
+                bytes.withLock { $0 = Data(($0 + data).suffix(10_000)) }
+            }
+            hasEnded.signal()
+        }
+    }
+
+    /// The last errors of a process that has ended.
+    func text() -> String {
+        // The pipe stays open when the process has left a child of its own behind.
+        _ = hasEnded.wait(timeout: .now() + 1)
+        return bytes.withLock { String(decoding: $0, as: UTF8.self) }
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

@@ -58,26 +58,24 @@ var ogmios = try await Ogmios(configuration: configuration)
 ### Starting Ogmios
 
 ```swift
-// Start Ogmios server
-try ogmios.start()
-
-// Check if running
-print("Ogmios running: \(ogmios.isRunning)")
+// Returns when the process has ended
+try await ogmios.start()
 ```
 
 ### Stopping Ogmios
 
+Run `start()` in a task, and cancel the task to stop the process:
+
 ```swift
-// Stop Ogmios server
-ogmios.stop()
+let task = Task { try await ogmios.start() }
 
-// Wait for graceful shutdown
-while ogmios.isRunning {
-    try await Task.sleep(for: .seconds(1))
-}
-
-print("Ogmios stopped")
+task.cancel()
+try await task.value // Waits until the process has shut down
 ```
+
+A cancelled task sends `SIGINT`. `start()` also passes on a `SIGINT` (Ctrl-C) or `SIGTERM` that your app gets, and returns after the process has ended.
+
+If you pass your own `commandRunner`, it has to stop the process when its stream is cancelled, and `start()` does not wait for it.
 
 ## Error Handling
 

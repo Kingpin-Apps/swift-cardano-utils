@@ -423,13 +423,9 @@ let kupoConfig = KupoConfig(
 let ogmios = try await Ogmios(configuration: Configuration(cardano: cardanoConfig, ogmios: ogmiosConfig, kupo: nil))
 let kupo = try await Kupo(configuration: Configuration(cardano: cardanoConfig, ogmios: nil, kupo: kupoConfig))
 
-// Start services
-try await ogmios.start()
-try await kupo.start()
-
-// Check if services are running
-print("Ogmios running: \(ogmios.isRunning)")
-print("Kupo running: \(kupo.isRunning)")
+// Each start() runs until its process ends, so give each its own task
+let ogmiosTask = Task { try await ogmios.start() }
+let kupoTask = Task { try await kupo.start() }
 ```
 
 ## Container Support
@@ -691,9 +687,8 @@ protocol BinaryInterfaceable: BinaryExecutable {
 }
 
 protocol BinaryRunnable: BinaryInterfaceable {
-    var isRunning: Bool { get }
-    func start() async throws
-    func stop() async throws
+    var showOutput: Bool { get }
+    func start(_ arguments: [String]) async throws
 }
 ```
 
@@ -719,13 +714,12 @@ try await queryCommand.tip()
 // Advanced process lifecycle management
 let node = try await CardanoNode(configuration: configuration)
 
-// Start node with automatic socket management
-try await node.start()
-print("Node PID: \(node.process?.processIdentifier ?? -1)")
-print("Socket path: \(node.configuration.cardano.socket)")
+// Runs until the node ends. Ctrl-C and SIGTERM are passed on to the node.
+let task = Task { try await node.start() }
 
-// Graceful shutdown
-try await node.stop()
+// Graceful shutdown: sends SIGINT and waits for the node to end
+task.cancel()
+try await task.value
 ```
 
 ### Hardware Wallet Integration

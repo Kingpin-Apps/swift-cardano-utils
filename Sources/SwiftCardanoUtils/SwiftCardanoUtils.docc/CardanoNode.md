@@ -58,26 +58,24 @@ var node = try await CardanoNode(configuration: configuration)
 ### Starting the Node
 
 ```swift
-// Start the Cardano node
-try node.start()
-
-// Check if node is running
-print("Node running: \(node.isRunning)")
+// Returns when the process has ended
+try await node.start()
 ```
 
 ### Stopping the Node
 
+Run `start()` in a task, and cancel the task to stop the process:
+
 ```swift
-// Stop the node
-node.stop()
+let task = Task { try await node.start() }
 
-// Wait for process to terminate
-while node.isRunning {
-    try await Task.sleep(for: .seconds(1))
-}
-
-print("Node stopped")
+task.cancel()
+try await task.value // Waits until the process has shut down
 ```
+
+A cancelled task sends `SIGINT`. `start()` also passes on a `SIGINT` (Ctrl-C) or `SIGTERM` that your app gets, and returns after the process has ended. `SIGINT` lets the node close its database, which can take a while.
+
+If you pass your own `commandRunner`, it has to stop the process when its stream is cancelled, and `start()` does not wait for it.
 
 ## Error Handling
 

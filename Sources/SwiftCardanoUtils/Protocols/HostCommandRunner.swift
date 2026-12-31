@@ -16,6 +16,14 @@ enum HostCommandRunner {
         ThreadedCommandRunner()
         #endif
     }
+
+    /// Whether commands simply run on this machine, and not through a custom runner.
+    static func isHostRunner(_ runner: any CommandRunning) -> Bool {
+        #if !os(Windows)
+        if runner is ThreadedCommandRunner { return true }
+        #endif
+        return runner is CommandRunner
+    }
 }
 
 #if !os(Windows)

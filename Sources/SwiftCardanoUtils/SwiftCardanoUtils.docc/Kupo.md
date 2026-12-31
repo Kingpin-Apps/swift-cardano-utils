@@ -31,20 +31,24 @@ var kupo = try await Kupo(configuration: configuration)
 ### Starting Kupo
 
 ```swift
-// Start Kupo indexer
-try kupo.start()
-
-// Check if running
-print("Kupo running: \(kupo.isRunning)")
+// Returns when the process has ended
+try await kupo.start()
 ```
 
 ### Stopping Kupo
 
+Run `start()` in a task, and cancel the task to stop the process:
+
 ```swift
-// Stop Kupo indexer
-kupo.stop()
-print("Kupo stopped")
+let task = Task { try await kupo.start() }
+
+task.cancel()
+try await task.value // Waits until the process has shut down
 ```
+
+A cancelled task sends `SIGINT`. `start()` also passes on a `SIGINT` (Ctrl-C) or `SIGTERM` that your app gets, and returns after the process has ended.
+
+If you pass your own `commandRunner`, it has to stop the process when its stream is cancelled, and `start()` does not wait for it.
 
 ## Container Mode
 
