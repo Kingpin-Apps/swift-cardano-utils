@@ -1,3 +1,9 @@
+## 0.6.1 (2026-12-31)
+
+### Fix
+
+- stop the node, ogmios and kupo and wait for them to end
+
 ## 0.6.0 (2026-12-30)
 
 ### Fix
