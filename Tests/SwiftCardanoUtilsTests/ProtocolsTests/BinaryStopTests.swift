@@ -50,11 +50,13 @@ struct BinaryStopTests {
 
         var script: String {
             """
-            stop() { sleep 1; echo "$1" >> '\(folder.path)/stopped'; exit 7; }
+            got= ; left=100
+            stop() { [ -n "$got" ] || left=12; got="$got$1 "; }
             trap 'stop INT' INT
             trap 'stop TERM' TERM
             touch '\(folder.path)/ready'
-            for i in $(seq 100); do sleep 0.1; done
+            while [ $left -gt 0 ]; do sleep 0.1; left=$((left - 1)); done
+            [ -z "$got" ] || { echo $got > '\(folder.path)/stopped'; exit 7; }
             """
         }
 
@@ -92,6 +94,23 @@ struct BinaryStopTests {
         let task = Task { try await shell.start(["-c", service.script]) }
         try await service.waitUntilReady()
         kill(getpid(), number)
+        try await task.value
+        #expect(service.stopped == name)
+    }
+
+    @Test("only the first stop is passed on, and later ones do not end the wait", arguments: [
+        ([SIGINT, SIGINT], "INT\n"), ([SIGTERM, SIGINT], "TERM\n"), ([SIGINT, SIGTERM, SIGINT], "INT\n"),
+    ])
+    func repeatedSignals(numbers: [Int32], name: String) async throws {
+        let service = try Service()
+        let shell = try Shell(showOutput: true)
+        let task = Task { try await shell.start(["-c", service.script]) }
+        try await service.waitUntilReady()
+        for number in numbers {
+            kill(getpid(), number)
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        task.cancel()
         try await task.value
         #expect(service.stopped == name)
     }

@@ -73,7 +73,7 @@ task.cancel()
 try await task.value // Waits until the process has shut down
 ```
 
-A cancelled task sends `SIGINT`. `start()` also passes on a `SIGINT` (Ctrl-C) or `SIGTERM` that your app gets, and returns after the process has ended.
+A cancelled task sends `SIGINT`. `start()` also passes on a `SIGINT` (Ctrl-C) or `SIGTERM` that your app gets, and returns after the process has ended. Only the first stop is passed on, so a second Ctrl-C does not cut the shutdown short.
 
 If you pass your own `commandRunner`, it has to stop the process when its stream is cancelled, and `start()` does not wait for it.
 

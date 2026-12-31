@@ -20,6 +20,9 @@ extension BinaryRunnable {
     /// a cancelled task sends it `SIGINT`. `start` then still waits for the end of the shutdown,
     /// so that the app does not leave a process behind.
     ///
+    /// The process gets only the first stop. A second `SIGINT` can end cardano-node before it has
+    /// closed its database, so while the process shuts down, further stops are ignored.
+    ///
     /// In container mode the process is the runtime (`docker run`), which passes the signal on to
     /// PID 1 of the container (`--sig-proxy=true`), and ends after the container.
     ///
@@ -258,8 +261,10 @@ private final class ChildProcess: Sendable {
         }
     }
 
+    /// Asks the child to stop, but only once: a second signal can cut its shutdown short.
     func stop(with signal: Int32) {
         state.withLock {
+            guard $0.stopSignal == nil else { return }
             $0.stopSignal = signal
             if let pid = $0.pid { _ = kill(pid, signal) }
         }
