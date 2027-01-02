@@ -1,3 +1,10 @@
+## 0.6.3 (2027-01-01)
+
+### Fix
+
+- **deps**: require swift-cardano-core 0.13.1
+- **deps**: resolve on Swift 6.2.0 to 6.2.2 again
+
 ## 0.6.2 (2026-12-31)
 
 ### Fix
