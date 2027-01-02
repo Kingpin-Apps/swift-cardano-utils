@@ -24,6 +24,9 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-log.git", from: "1.12.0"),
         .package(url: "https://github.com/apple/swift-system.git", from: "1.6.4"),
         .package(url: "https://github.com/attaswift/BigInt.git", "5.7.0"..<"7.0.0"),
+        // Only swift-configuration uses Yams, behind its YAML trait. Older Swift 6.2 compilers
+        // cannot resolve it unless it is also named here.
+        .package(url: "https://github.com/jpsim/Yams", "5.4.0"..<"7.0.0"),
         .package(url: "https://github.com/Kingpin-Apps/swift-cardano-core.git", from: "0.12.1"),
         .package(url: "https://github.com/mattt/swift-configuration-toml.git", from: "2.0.0"),
         .package(url: "https://github.com/tuist/Command.git", .upToNextMinor(from: "0.14.2")),
@@ -42,6 +45,7 @@ let package = Package(
                 .product(name: "BigInt", package: "BigInt"),
                 .product(name: "SwiftCardanoCore", package: "swift-cardano-core"),
                 .product(name: "Command", package: "Command"),
+                .product(name: "Yams", package: "Yams"),
             ],
             swiftSettings: [
                 .define("MOCKING", .when(configuration: .debug))
